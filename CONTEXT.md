@@ -23,7 +23,7 @@ One attempt by one Worker at all or part of a Goal. A Goal may have several Runs
 _Avoid_: Session, execution, task
 
 **Worker**:
-An existing coding agent (Codex or Claude Code) that carries out a Run, owning its own planning, implementation and self-testing.
+An existing coding agent (Codex, Claude Code or Antigravity) that carries out a Run, owning its own planning, implementation and self-testing.
 _Avoid_: Subagent, executor
 
 **Session**:

@@ -126,6 +126,11 @@ export function signInHow(agent: AgentKind): string {
         en: "Run `codex login` in a terminal.",
         "zh-CN": "请在终端运行 `codex login`。",
       });
+    case "agy":
+      return pick({
+        en: "Run `agy` in a terminal and sign in.",
+        "zh-CN": "请在终端运行 `agy` 并登录。",
+      });
     default:
       return pick({ en: "Sign the agent in again.", "zh-CN": "请重新登录该助手。" });
   }

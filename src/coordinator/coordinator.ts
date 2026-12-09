@@ -583,11 +583,11 @@ function replyTarget(input: CoordinatorInput): ReplyTarget | undefined {
  */
 const MODEL_FAILURE = [
   /issue with the selected model/i,
-  /\b(?:unknown|invalid|unsupported|unrecognized) (?:model|effort|reasoning effort)\b/i,
+  /\b(?:unknown|invalid|unsupported|unrecognized) (?:model|effort|reasoning effort|thought_level|thinking level)\b/i,
   /\bmodel[_ ]?not[_ ]?found\b/i,
-  /\bmodel\b[^.\n]{0,80}\b(?:does not exist|doesn't exist|not found|not available|unavailable|not supported|isn't supported|may not exist)\b/i,
+  /\bmodel\b[^.\n]{0,80}\b(?:does not exist|doesn't exist|not found|not available|unavailable|not supported|isn't supported|not recognized|may not exist)\b/i,
   /\b(?:do not|don't|does not|doesn't) have access to (?:the )?(?:selected )?model\b/i,
-  /\beffort\b[^.\n]{0,60}\b(?:not supported|unsupported|invalid|not available)\b/i,
+  /\b(?:effort|thought_level|thinking level)\b[^.\n]{0,60}\b(?:not supported|unsupported|invalid|not available)\b/i,
 ];
 
 export function isModelFailure(error: string): boolean {

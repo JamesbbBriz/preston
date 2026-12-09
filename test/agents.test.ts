@@ -27,6 +27,16 @@ const NESTED_ENV = {
   CODEX_THREAD_ID: "thread-1",
   CODEX_SANDBOX: "seatbelt",
   CODEX_SANDBOX_NETWORK_DISABLED: "1",
+  ANTIGRAVITY_AGENT: "antigravity",
+  ANTIGRAVITY_AGENTAPI_EXE: "/opt/agy",
+  ANTIGRAVITY_APP_DATA_DIR: "/home/someone/.gemini/antigravity-cli",
+  ANTIGRAVITY_CONVERSATION_ID: "conv-parent",
+  ANTIGRAVITY_CSRF_TOKEN: "csrf-secret",
+  ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:41234",
+  ANTIGRAVITY_LS_VERSION: "1.5.26",
+  ANTIGRAVITY_PROJECT_ID: "proj-1",
+  ANTIGRAVITY_SOURCE_METADATA: "{}",
+  ANTIGRAVITY_TRAJECTORY_ID: "traj-1",
   // The user's own configuration and credentials.
   ANTHROPIC_API_KEY: "sk-ant-user",
   CLAUDE_CONFIG_DIR: "/home/someone/.claude-work",
@@ -34,6 +44,8 @@ const NESTED_ENV = {
   CLAUDE_CODE_USE_BEDROCK: "1",
   CODEX_HOME: "/home/someone/.codex",
   OPENAI_API_KEY: "sk-user",
+  GEMINI_API_KEY: "AIza-user",
+  GOOGLE_CLOUD_PROJECT: "my-gcp-proj",
 };
 
 const KEPT = [
@@ -45,6 +57,8 @@ const KEPT = [
   "CLAUDE_CODE_USE_BEDROCK",
   "CODEX_HOME",
   "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_CLOUD_PROJECT",
 ];
 
 function adapterContext() {
@@ -76,6 +90,29 @@ function codexSpawn(calls: { args: readonly string[]; env: NodeJS.ProcessEnv }[]
   };
 }
 
+/** An `agy` that answers `--version` and `usage --json`. */
+function agySpawn(calls: { args: readonly string[]; env: NodeJS.ProcessEnv }[]): CodexSpawn {
+  return (_command, args, options) => {
+    calls.push({ args, env: options.env });
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: () => true,
+    });
+    setImmediate(() => {
+      child.stdout.end(
+        args[0] === "--version"
+          ? "1.5.26\n"
+          : '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}\n',
+      );
+      child.stderr.end("");
+      child.emit("exit", 0, null);
+    });
+    return child as unknown as CodexChild;
+  };
+}
+
 describe("the real agent adapters", () => {
   test("start the agent CLIs without the parent agent session's variables", async () => {
     const dir = tempDir("claude-bin");
@@ -88,10 +125,12 @@ describe("the real agent adapters", () => {
         : { lines: ['{"loggedIn":true}'] },
     );
     const codexCalls: { args: readonly string[]; env: NodeJS.ProcessEnv }[] = [];
+    const agyCalls: { args: readonly string[]; env: NodeJS.ProcessEnv }[] = [];
     const factories = builtinAdapters({
       env: NESTED_ENV,
       claude: { executable: claudeExe, spawn: claude.spawn },
       codex: { spawn: codexSpawn(codexCalls) },
+      agy: { spawn: agySpawn(agyCalls) },
     });
     const adapters = new Adapters(factories, adapterContext());
 
@@ -100,9 +139,14 @@ describe("the real agent adapters", () => {
     expect(detected.map((d) => [d.agent, d.detection.installed, d.detection.version])).toEqual([
       ["claude", true, "2.1.325"],
       ["codex", true, "0.169.0"],
+      ["agy", true, "1.5.26"],
     ]);
-    const envs = [...claude.calls.map((c) => c.options.env ?? {}), ...codexCalls.map((c) => c.env)];
-    expect(envs).toHaveLength(4);
+    const envs = [
+      ...claude.calls.map((c) => c.options.env ?? {}),
+      ...codexCalls.map((c) => c.env),
+      ...agyCalls.map((c) => c.env),
+    ];
+    expect(envs).toHaveLength(6);
     for (const env of envs) expect(Object.keys(env).sort()).toEqual([...KEPT].sort());
   });
 
@@ -125,6 +169,14 @@ describe("the real agent adapters", () => {
         detection: expect.objectContaining({
           installed: false,
           problem: expect.stringMatching(/^Codex isn't installed/),
+        }),
+      }),
+      expect.objectContaining({
+        agent: "agy",
+        label: "Antigravity",
+        detection: expect.objectContaining({
+          installed: false,
+          problem: expect.stringMatching(/^Antigravity isn't installed/),
         }),
       }),
     ]);

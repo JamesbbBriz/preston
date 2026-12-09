@@ -32,16 +32,18 @@ export interface TerminalOptions {
 const installHelp = () =>
   pick({
     en: [
-      "Preston works through a coding agent already on your computer: Claude Code or Codex.",
+      "Preston works through a coding agent already on your computer: Claude Code, Codex or Antigravity.",
       "Install one and sign in to it, then run `preston` again:",
       "- Claude Code: https://claude.com/claude-code",
       "- Codex: https://developers.openai.com/codex",
+      "- Antigravity: https://antigravity.google",
     ],
     "zh-CN": [
-      "Preston 通过您电脑上已有的编程助手工作：Claude Code 或 Codex。",
+      "Preston 通过您电脑上已有的编程助手工作：Claude Code、Codex 或 Antigravity。",
       "请先安装并登录其中一个，然后再次运行 `preston`：",
       "- Claude Code: https://claude.com/claude-code",
       "- Codex: https://developers.openai.com/codex",
+      "- Antigravity: https://antigravity.google",
     ],
   }).join("\n");
 

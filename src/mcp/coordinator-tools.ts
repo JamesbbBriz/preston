@@ -506,11 +506,24 @@ async function checkChange(
       if (!model && !effort) continue;
       const check = await deps.models.check(agent, model, effort);
       if (!check.ok) {
-        const own = agent === "claude" || agent === "codex" ? next.workers[agent] : undefined;
+        const own =
+          agent === "claude" || agent === "codex" || agent === "agy"
+            ? next.workers[agent]
+            : undefined;
         const general = (model && !own?.model) || (effort && !own?.effort);
+        const names = next.agents.enabled.map(agentLabel);
+        const who =
+          names.length <= 2
+            ? names.join(" and ")
+            : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+        const keys = next.agents.enabled.map((a) => `workers.${a}`);
+        const perAgent =
+          keys.length <= 2
+            ? keys.join(" or ")
+            : `${keys.slice(0, -1).join(", ")} or ${keys.at(-1)}`;
         problems.push(
           general && next.agents.enabled.length > 1
-            ? `${check.reason} The Worker model and effort apply to every agent Preston uses (${next.agents.enabled.map(agentLabel).join(" and ")}) unless set for one agent (workers.claude or workers.codex); leave them unset to use each agent's own default.`
+            ? `${check.reason} The Worker model and effort apply to every agent Preston uses (${who}) unless set for one agent (${perAgent}); leave them unset to use each agent's own default.`
             : check.reason,
         );
         break;

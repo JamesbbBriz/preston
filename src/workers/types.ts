@@ -3,7 +3,7 @@
  * Adapters translate a native CLI protocol into these shapes. Keep changes additive.
  */
 
-export type AgentKind = "claude" | "codex" | "fake";
+export type AgentKind = "claude" | "codex" | "agy" | "fake";
 
 export interface AgentDetection {
   installed: boolean;

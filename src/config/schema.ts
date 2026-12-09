@@ -4,7 +4,7 @@ import { languageSchema } from "../i18n/index.js";
 const MINUTE = 60_000;
 const ms = (fallback: number) => z.number().int().positive().default(fallback);
 
-export const agentKindSchema = z.enum(["claude", "codex", "fake"]);
+export const agentKindSchema = z.enum(["claude", "codex", "agy", "fake"]);
 
 const modelSettings = {
   /** Unset means: inherit the user's own CLI configuration (or the Coordinator default). */
@@ -43,6 +43,7 @@ export const configSchema = z.strictObject({
       /** Settings for Workers on one agent; they win over the two above for that agent. */
       claude: z.strictObject(modelSettings).optional(),
       codex: z.strictObject(modelSettings).optional(),
+      agy: z.strictObject(modelSettings).optional(),
     })
     .prefault({}),
   verification: z
@@ -210,7 +211,8 @@ export function workerSettings(
   workers: Config["workers"],
   agent: z.infer<typeof agentKindSchema>,
 ): { model?: string | undefined; effort?: string | undefined } {
-  const own = agent === "claude" || agent === "codex" ? workers[agent] : undefined;
+  const own =
+    agent === "claude" || agent === "codex" || agent === "agy" ? workers[agent] : undefined;
   return { model: own?.model ?? workers.model, effort: own?.effort ?? workers.effort };
 }
 

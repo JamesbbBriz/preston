@@ -128,6 +128,8 @@ describe("recognising a model failure", () => {
     "model_not_found: claude-sonnet-9",
     "Unknown model: foo",
     "Invalid effort level 'ultra' for this model",
+    "invalid model selection: model does-not-exist is not recognized as a known model",
+    "unsupported thought_level 'ultra'",
     "The selected model is not available on this plan",
     "You do not have access to the model gpt-6.1-sol",
   ])("%s", (error) => {

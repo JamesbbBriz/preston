@@ -9,8 +9,8 @@
  *
  * Kept on purpose: the user's own configuration and credentials, such as `ANTHROPIC_*`,
  * `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`, `CODEX_HOME`,
- * `CODEX_API_KEY`, `OPENAI_*` and proxy or certificate settings. Names were checked against
- * Claude Code 2.1.325 and codex-cli 0.169.0 (2026-11-16).
+ * `CODEX_API_KEY`, `OPENAI_*`, `GEMINI_API_KEY`, `GOOGLE_CLOUD_*` and proxy or certificate
+ * settings. Names were checked against Claude Code 2.1.325, codex-cli 0.169.0 and agy 1.5.26.
  */
 
 const NESTED_SESSION_VARIABLES: readonly RegExp[] = [
@@ -32,6 +32,8 @@ const NESTED_SESSION_VARIABLES: readonly RegExp[] = [
   /^_*CODEX_(EXEC_SERVER_\w+|DAEMON_TELEMETRY_HANDOFF|MCP_PROTOCOL_VERSION)$/,
   // Set by the npm/bun launcher for its own child; the launcher sets them again when it runs.
   /^CODEX_MANAGED_\w+$/,
+  // Antigravity (`agy`): the parent conversation, language server, CSRF token and trajectory.
+  /^ANTIGRAVITY_(AGENT|AGENTAPI_EXE|APP_DATA_DIR|CONVERSATION_ID|CSRF_TOKEN|LS_\w+|PROJECT_ID|SOURCE_METADATA|TRAJECTORY_ID)$/,
 ];
 
 /** Whether a variable belongs to a parent agent session rather than to the user. */

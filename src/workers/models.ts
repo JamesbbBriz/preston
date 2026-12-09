@@ -13,6 +13,7 @@ import type { AgentKind, ModelInfo } from "./types.js";
 export const COORDINATOR_DEFAULTS: Partial<Record<AgentKind, { model: string; effort: string }>> = {
   claude: { model: "claude-sonnet-5-5", effort: "medium" },
   codex: { model: "gpt-6.1-sol", effort: "medium" },
+  agy: { model: "gemini-4-carbon", effort: "medium" },
 };
 
 /** `claude --effort` values (Claude Code 2.1.325). */

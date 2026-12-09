@@ -4,14 +4,14 @@
 
 A self-hosted chief of staff for your coding agents. Give it a goal. Get a result.
 
-Preston takes ownership of an outcome you describe in plain language, hands the work to the coding agent already on your computer (Claude Code or Codex), keeps it going through stalls, crashes and restarts, checks the result itself, and tells you briefly how it went: **Verified**, **Unverified** or **Blocked**. It asks you only for real product decisions or for authority beyond what you gave it.
+Preston takes ownership of an outcome you describe in plain language, hands the work to the coding agent already on your computer (Claude Code, Codex or Antigravity), keeps it going through stalls, crashes and restarts, checks the result itself, and tells you briefly how it went: **Verified**, **Unverified** or **Blocked**. It asks you only for real product decisions or for authority beyond what you gave it.
 
 You talk to Preston only through chat. There are no commands to learn.
 
 ## Requirements
 
 - Node.js 22.13 or later, on macOS, Windows or Linux.
-- [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex), installed and signed in.
+- [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex) or [Antigravity CLI](https://antigravity.google) (`agy`), installed and signed in.
 
 ## Install
 
@@ -43,7 +43,7 @@ The first time, Preston starts its background service, sets it to start by itsel
 - **Discord**: you create your own Discord bot and paste its token. You need a Discord server to add the bot to; you can create one for free.
 - **Slack**: Preston gives you a ready-made app manifest to paste into Slack's "Create an app" page, then asks for the two tokens Slack shows you.
 
-If you have both Claude Code and Codex and let Preston use both, setup also asks which of them should do Preston's own thinking (understanding you and planning). Codex is offered first and is the default (just press Enter); choose Claude Code if you prefer it. You can change it later by telling Preston. Preston's own thinking is separate from the work itself, which is shared between the agents by quota.
+If you have more than one coding agent and let Preston use them together, setup also asks which of them should do Preston's own thinking (understanding you and planning). Codex is offered first and is the default when installed (just press Enter); choose Claude Code or Antigravity if you prefer. You can change it later by telling Preston. Preston's own thinking is separate from the work itself, which is shared between the agents by quota.
 
 Preston asks which language you want the first time you run it: English or Simplified Chinese (简体中文). Everything it says to you follows that choice, including the setup steps, and the words `状态`, `停止`, `暂停` and `继续` work like `status`, `stop`, `pause` and `resume`. To change it later, just tell Preston.
 
@@ -51,7 +51,7 @@ You can send Preston pictures, videos, GIFs and other files in Discord or Slack,
 
 Preston speaks with one voice: when you give it a Goal, it answers you itself, and when the Goal ends it tells you in its own words, in the language you write in, with any files attached. Tell it how you want to be reached ("I'm going to sleep, let's chat tomorrow morning") and it holds the messages until then. If Preston's own agent is unavailable when a Goal ends, a plain standard message is sent after three minutes instead, so you are never left without a result.
 
-If you ask for something to be made (a picture, a document, a chart), Preston hands it to a coding agent and sends you the file with the result. What can be made is whatever your Claude Code or Codex can do on your computer: drawing with code and installed tools, or an image tool if your agent has one. Preston has no image model of its own.
+If you ask for something to be made (a picture, a document, a chart), Preston hands it to a coding agent and sends you the file with the result. What can be made is whatever your Claude Code, Codex or Antigravity can do on your computer: drawing with code and installed tools, or an image tool if your agent has one. Preston has no image model of its own.
 
 Slack apps created before this feature need the `files:read` and `files:write` permissions added under "OAuth & Permissions", then a reinstall, or files will not work there.
 
@@ -97,7 +97,7 @@ To stop the background service and keep it from starting at login, remove its re
 
 ## Your agents and their terms
 
-Preston drives your own, unmodified `claude` and `codex` CLIs under the logins you already have. It never reads, stores or forwards your credentials. Anthropic's terms let you use Claude Code with your own subscription. They also expect plan limits to reflect ordinary, individual usage, and long unattended work may sit uneasily with that. OpenAI allows ChatGPT-plan use in open-source, locally run tools through the Codex App Server. Check the current terms for your plan.
+Preston drives your own, unmodified `claude`, `codex` and `agy` CLIs under the logins you already have. It never reads, stores or forwards your credentials. Anthropic's terms let you use Claude Code with your own subscription. They also expect plan limits to reflect ordinary, individual usage, and long unattended work may sit uneasily with that. OpenAI allows ChatGPT-plan use in open-source, locally run tools through the Codex App Server. Google Antigravity CLI exposes an Agent Client Protocol (`agy acp`) server for local tools. Check the current terms for your plan.
 
 ## Keeping your agents current
 
