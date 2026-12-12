@@ -186,6 +186,28 @@ describe("quota exhaustion", () => {
     expect(p.owner.texts("notice")).toEqual([]);
   });
 
+  test("a Coordinator out of quota waits rather than thinking with Antigravity", async () => {
+    const run = async (agent: "agy" | "codex") => {
+      const other = fakeAdapterFactory({ agent, coordinator: async () => "Hello from the other." });
+      const p = await startPreston({
+        scenario: { coordinator: async (turn) => turn.quotaBlocked({ bucket: "fake:5h" }) },
+        adapters: { [agent]: other.factory },
+        config: { ...TEST_CONFIG, agents: { enabled: ["fake", agent], balanceByQuota: true } },
+      });
+      p.owner.receive("first");
+      await waitFor(() => p.owner.texts("reply").length === 1, { what: "the queued reply" });
+      p.owner.receive("second");
+      await waitFor(() => p.owner.texts("reply").length === 2, { what: "the second reply" });
+      return { calls: other.adapter().calls.length, reply: p.owner.texts("reply")[1] };
+    };
+
+    expect(await run("codex")).toEqual({ calls: 1, reply: "Hello from the other." });
+    expect(await run("agy")).toEqual({
+      calls: 0,
+      reply: expect.stringContaining("is out of quota"),
+    });
+  });
+
   test("a daemon restart during a quota wait keeps the monitor and the waiting Run", async () => {
     const clock = new ManualClock();
     const project = tempDir("project");

@@ -9,7 +9,7 @@ import {
 } from "../codex/process.js";
 import type { QuotaReading, RunHandle, StartRunInput, TokenUsage, WorkerEvent } from "../types.js";
 import {
-  answerPermissionRequest,
+  approvePermissionRequest,
   classifyAgyError,
   describeToolUpdate,
   isUsageLimitText,
@@ -38,6 +38,9 @@ export interface AgyRunDeps {
   interruptTimeoutMs: number;
   readQuota(): Promise<QuotaReading[]>;
 }
+
+/** ADR 0003: Workers run unattended with everything the user's own account can do. */
+const ACP_ARGS = ["acp", "--disable-telemetry", "--dangerously-skip-permissions"];
 
 type Exit = { code: number | null; signal: NodeJS.Signals | null };
 
@@ -184,14 +187,6 @@ class AgyRun implements RunHandle {
     this.transcript.write(`${JSON.stringify({ at: this.at(), dir, msg })}\n`);
   }
 
-  private acpArgs(): string[] {
-    const args = ["acp", "--disable-telemetry"];
-    // ADR 0003: Workers run unattended with full host permissions; the Coordinator runs in
-    // tools_only mode without --dangerously-skip-permissions so every tool asks over ACP.
-    if (this.input.access === "full") args.push("--dangerously-skip-permissions");
-    return args;
-  }
-
   private sessionParams(): Record<string, unknown> {
     const mcpServers = this.input.mcp
       ? [
@@ -218,7 +213,7 @@ class AgyRun implements RunHandle {
     const { exe, env } = this.deps;
     let child: CodexChild;
     try {
-      child = this.deps.spawn(exe.command, this.acpArgs(), {
+      child = this.deps.spawn(exe.command, ACP_ARGS, {
         cwd: this.input.workdir,
         env,
         shell: exe.shell,
@@ -298,21 +293,6 @@ class AgyRun implements RunHandle {
     sessionId: string,
     opened: AcpSessionResponse,
   ): Promise<void> {
-    // Keep tools_only runs in `default` mode even when the user's global settings chose `auto`.
-    if (
-      this.input.access === "tools_only" &&
-      opened.modes?.currentModeId &&
-      opened.modes.currentModeId !== "default"
-    ) {
-      await conn
-        .request("session/set_config_option", {
-          sessionId,
-          configId: "mode",
-          value: "default",
-        })
-        .catch(() => {});
-    }
-
     const modelOption = opened.configOptions?.find(
       (o) => o.id === "model" || o.category === "model",
     );
@@ -424,10 +404,7 @@ class AgyRun implements RunHandle {
     if (request.method === "session/request_permission") {
       conn.respond(
         request.id,
-        answerPermissionRequest(
-          request.params as AcpRequestPermissionParams | undefined,
-          this.input.access,
-        ),
+        approvePermissionRequest(request.params as AcpRequestPermissionParams | undefined),
       );
       return;
     }
@@ -445,6 +422,15 @@ class AgyRun implements RunHandle {
           ? "Interrupted by Preston"
           : "Antigravity cancelled the turn",
         retryable: !this.interruptRequested,
+      });
+      return;
+    }
+    if (response.stopReason === "refusal") {
+      this.emitTerminal({
+        type: "failed",
+        at: this.at(),
+        error: `Antigravity declined to continue${this.lastMessageText ? `: ${this.lastMessageText}` : ""}`,
+        retryable: false,
       });
       return;
     }
@@ -486,10 +472,6 @@ class AgyRun implements RunHandle {
       readings = await this.deps.readQuota().catch(() => []);
     }
     const classified = classifyAgyError(detail, code, readings, this.input.model);
-    if (classified.type === "failed" && error instanceof AcpRpcError) {
-      this.emitTerminal({ ...classified, at: this.at(), retryable: false });
-      return;
-    }
     this.emitTerminal({ ...classified, at: this.at() });
   }
 

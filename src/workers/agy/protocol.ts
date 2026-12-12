@@ -28,10 +28,6 @@ export interface AcpSessionResponse {
     availableModels?: AcpModelDescriptor[];
     currentModelId?: string;
   };
-  modes?: {
-    currentModeId?: string;
-    availableModes?: { id: string; name?: string }[];
-  };
   configOptions?: AcpConfigOption[];
 }
 

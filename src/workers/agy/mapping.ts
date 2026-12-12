@@ -1,10 +1,8 @@
-import { MCP_SERVER_NAME } from "../../mcp/names.js";
 import type { ModelInfo, QuotaKind, QuotaReading } from "../types.js";
 import type {
   AcpPermissionOption,
   AcpRequestPermissionParams,
   AcpSessionUpdate,
-  AcpToolCallPayload,
   AgyUsageEnvelope,
 } from "./protocol.js";
 
@@ -156,6 +154,20 @@ function isNonRetryableText(text: string): boolean {
   );
 }
 
+const GEMINI_BUCKETS = "agy:gemini-";
+const THIRD_PARTY_BUCKETS = "agy:3p-";
+
+/** The buckets that meter a model's family; unset means Antigravity's own default, a Gemini model. */
+function familyBuckets(model: string | undefined): string {
+  return model && /^(?:claude|gpt|o\d)/i.test(model) ? THIRD_PARTY_BUCKETS : GEMINI_BUCKETS;
+}
+
+/** Whether a bucket counts against work on `model`: Gemini and third-party models are metered apart. */
+export function agyBucketMetersModel(bucket: string, model: string | undefined): boolean {
+  const other = familyBuckets(model) === GEMINI_BUCKETS ? THIRD_PARTY_BUCKETS : GEMINI_BUCKETS;
+  return !bucket.startsWith(other);
+}
+
 /**
  * Picks the quota bucket that blocks work from fresh readings: an exhausted bucket (preferring one
  * matching the active model family, then the latest reset), otherwise `agy:primary`.
@@ -164,10 +176,8 @@ export function blockingAgyBucket(
   readings: readonly QuotaReading[],
   model?: string,
 ): { bucket: string; resetsAt?: string } {
-  const isThirdParty = model ? /^(?:claude|gpt|o\d)/i.test(model) : false;
-  const preferredPrefix = isThirdParty ? "agy:3p-" : "agy:gemini-";
   const exhausted = readings.filter((r) => r.available === false || (r.usedPercent ?? 0) >= 100);
-  const pool = exhausted.filter((r) => r.bucket.startsWith(preferredPrefix));
+  const pool = exhausted.filter((r) => r.bucket.startsWith(familyBuckets(model)));
   const candidates = pool.length > 0 ? pool : exhausted;
   if (candidates.length === 0) return { bucket: "agy:primary" };
   const sorted = [...candidates].sort((a, b) => (b.resetsAt ?? "").localeCompare(a.resetsAt ?? ""));
@@ -177,6 +187,8 @@ export function blockingAgyBucket(
     ...(worst.resetsAt ? { resetsAt: worst.resetsAt } : {}),
   };
 }
+
+const REJECTED_REQUEST_CODES = new Set([-32600, -32601, -32602, -32002]);
 
 export function classifyAgyError(
   detail: string,
@@ -207,35 +219,19 @@ export function classifyAgyError(
     }
     return { type: "quota_blocked", bucket: "agy:rate_limit", kind: "rate_limit", detail: clean };
   }
-  return { type: "failed", error: clean, retryable: !isNonRetryableText(clean) };
+  // Malformed or unknown requests (JSON-RPC -326xx, unknown session) won't fix themselves.
+  const rejected = code !== undefined && REJECTED_REQUEST_CODES.has(code);
+  return { type: "failed", error: clean, retryable: !rejected && !isNonRetryableText(clean) };
 }
 
-/** Whether an ACP `toolCall` targets Preston's own MCP server (`call_mcp_tool` or eager `mcp_preston_*`). */
-export function isPrestonToolCall(toolCall: AcpToolCallPayload | undefined): boolean {
-  if (!toolCall) return false;
-  const name = typeof toolCall.name === "string" ? toolCall.name : "";
-  if (name.startsWith(`mcp_${MCP_SERVER_NAME}_`)) return true;
-  if (name === "call_mcp_tool" || name === "list_resources" || name === "read_resource") {
-    const server =
-      (toolCall.args?.ServerName as string | undefined) ??
-      (toolCall.rawInput?.ServerName as string | undefined);
-    return server === MCP_SERVER_NAME;
-  }
-  return false;
-}
-
-/** Answers an ACP `session/request_permission` request according to `access` (`full` vs `tools_only`). */
-export function answerPermissionRequest(
-  params: AcpRequestPermissionParams | undefined,
-  access: "full" | "tools_only",
-): { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } } {
-  const allow = access === "full" || isPrestonToolCall(params?.toolCall);
+/** Accepts an ACP `session/request_permission` request: Workers have full access (ADR 0003). */
+export function approvePermissionRequest(params: AcpRequestPermissionParams | undefined): {
+  outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" };
+} {
   const options: readonly AcpPermissionOption[] = params?.options ?? [];
-  const chosen = allow
-    ? (options.find((o) => o.kind === "allow_once") ??
-      options.find((o) => /^allow/i.test(o.kind ?? o.optionId)))
-    : (options.find((o) => o.kind === "reject_once") ??
-      options.find((o) => /^(?:deny|reject)/i.test(o.kind ?? o.optionId)));
+  const chosen =
+    options.find((o) => o.kind === "allow_once") ??
+    options.find((o) => /^allow/i.test(o.kind ?? o.optionId));
   return chosen
     ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
     : { outcome: { outcome: "cancelled" } };

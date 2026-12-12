@@ -15,7 +15,12 @@ import type {
   UpdateResult,
   WorkerAdapter,
 } from "../types.js";
-import { isAuthFailureText, parseModelsOutput, parseUsageReadings } from "./mapping.js";
+import {
+  agyBucketMetersModel,
+  isAuthFailureText,
+  parseModelsOutput,
+  parseUsageReadings,
+} from "./mapping.js";
 import { startAgyRun } from "./run.js";
 
 export type {
@@ -136,6 +141,13 @@ export function createAgyAdapter(opts: AgyAdapterOptions = {}): WorkerAdapter {
     },
 
     startRun(input: StartRunInput): RunHandle {
+      // Allow rules in the user's Antigravity settings run tools without asking over ACP, so a
+      // tools-only run could not be enforced (ADR 0003).
+      if (input.access !== "full") {
+        throw new Error(
+          "Antigravity cannot be limited to Preston's tools, so it only runs Workers",
+        );
+      }
       return startAgyRun(input, {
         spawn,
         exe: resolve(),
@@ -148,6 +160,7 @@ export function createAgyAdapter(opts: AgyAdapterOptions = {}): WorkerAdapter {
     },
 
     readQuota,
+    metersModel: agyBucketMetersModel,
 
     async listModels(): Promise<ModelInfo[]> {
       const run = await runCaptured(spawn, resolve(), ["models"], env, commandTimeoutMs);

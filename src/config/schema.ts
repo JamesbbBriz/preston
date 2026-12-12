@@ -6,6 +6,23 @@ const ms = (fallback: number) => z.number().int().positive().default(fallback);
 
 export const agentKindSchema = z.enum(["claude", "codex", "agy", "fake"]);
 
+/**
+ * The agents that may do Preston's own thinking. The Coordinator reads untrusted text, so its agent
+ * must be limited to Preston's tools (ADR 0003). Antigravity cannot be: the allow rules in the
+ * user's own Antigravity settings run tools without asking Preston.
+ */
+export const coordinatorAgentSchema = agentKindSchema.exclude(["agy"], {
+  error: (issue) =>
+    issue.input === "agy"
+      ? "Antigravity can only be a Worker; choose Claude Code or Codex for Preston's own thinking"
+      : undefined,
+});
+export type CoordinatorAgent = z.infer<typeof coordinatorAgentSchema>;
+
+export function canCoordinate(agent: z.infer<typeof agentKindSchema>): agent is CoordinatorAgent {
+  return coordinatorAgentSchema.safeParse(agent).success;
+}
+
 const modelSettings = {
   /** Unset means: inherit the user's own CLI configuration (or the Coordinator default). */
   model: z.string().min(1).optional(),
@@ -33,7 +50,7 @@ export const configSchema = z.strictObject({
     .prefault({}),
   coordinator: z
     .strictObject({
-      agent: agentKindSchema.optional(),
+      agent: coordinatorAgentSchema.optional(),
       ...modelSettings,
     })
     .prefault({}),

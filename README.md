@@ -11,7 +11,7 @@ You talk to Preston only through chat. There are no commands to learn.
 ## Requirements
 
 - Node.js 22.13 or later, on macOS, Windows or Linux.
-- [Claude Code](https://claude.com/claude-code), [Codex](https://developers.openai.com/codex) or [Antigravity CLI](https://antigravity.google) (`agy`), installed and signed in.
+- [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex), installed and signed in. [Antigravity CLI](https://antigravity.google) (`agy`) can share the work alongside either of them.
 
 ## Install
 
@@ -43,7 +43,7 @@ The first time, Preston starts its background service, sets it to start by itsel
 - **Discord**: you create your own Discord bot and paste its token. You need a Discord server to add the bot to; you can create one for free.
 - **Slack**: Preston gives you a ready-made app manifest to paste into Slack's "Create an app" page, then asks for the two tokens Slack shows you.
 
-If you have more than one coding agent and let Preston use them together, setup also asks which of them should do Preston's own thinking (understanding you and planning). Codex is offered first and is the default when installed (just press Enter); choose Claude Code or Antigravity if you prefer. You can change it later by telling Preston. Preston's own thinking is separate from the work itself, which is shared between the agents by quota.
+If you have both Claude Code and Codex and let Preston use both, setup also asks which of them should do Preston's own thinking (understanding you and planning). Codex is offered first and is the default (just press Enter); choose Claude Code if you prefer it. Antigravity only does the work itself: it cannot be limited to Preston's own tools, which the thinking requires. You can change it later by telling Preston. Preston's own thinking is separate from the work itself, which is shared between the agents by quota.
 
 Preston asks which language you want the first time you run it: English or Simplified Chinese (简体中文). Everything it says to you follows that choice, including the setup steps, and the words `状态`, `停止`, `暂停` and `继续` work like `status`, `stop`, `pause` and `resume`. To change it later, just tell Preston.
 

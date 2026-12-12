@@ -262,6 +262,24 @@ function input(overrides: Partial<StartRunInput> = {}): StartRunInput {
   };
 }
 
+/** An adapter whose Session opens normally and whose `session/prompt` is answered by `onPrompt`. */
+function promptAdapter(onPrompt: (msg: FakeRpcMessage, s: FakeAcpChild) => void | Promise<void>) {
+  return createAgyAdapter({
+    env: { PATH: "" },
+    now: () => NOW,
+    shutdownGraceMs: 50,
+    spawn: () =>
+      new FakeAcpChild({
+        onRequest: (msg, s) => {
+          if (msg.method === "initialize") s.send({ id: msg.id, result: { protocolVersion: 1 } });
+          else if (msg.method === "session/new")
+            s.send({ id: msg.id, result: DEFAULT_SESSION_OPEN() });
+          else if (msg.method === "session/prompt") return onPrompt(msg, s);
+        },
+      }),
+  });
+}
+
 async function collect(run: RunHandle): Promise<WorkerEvent[]> {
   const events: WorkerEvent[] = [];
   for await (const event of run.events) events.push(event);
@@ -623,89 +641,62 @@ describe("startRun over ACP", () => {
     expect(lines.length).toBeGreaterThan(3);
   });
 
-  test("tools_only omits --dangerously-skip-permissions, forces default mode, approves only preston MCP tools and denies commands", async () => {
-    const spawnArgs: (readonly string[])[] = [];
-    const decisions: FakeRpcMessage[] = [];
-    let server!: FakeAcpChild;
+  test("refuses a tools-only run before starting anything", () => {
+    let spawned = false;
     const adapter = createAgyAdapter({
       env: { PATH: "" },
-      now: () => NOW,
-      shutdownGraceMs: 50,
-      spawn: (_cmd, args) => {
-        spawnArgs.push(args);
-        server = new FakeAcpChild({
-          onRequest: async (msg, s) => {
-            if (msg.method === "initialize") {
-              s.send({ id: msg.id, result: { protocolVersion: 1 } });
-            } else if (msg.method === "session/new") {
-              // Simulate user having global `auto` mode enabled.
-              s.send({ id: msg.id, result: DEFAULT_SESSION_OPEN("sess-coord", "auto") });
-            } else if (msg.method === "session/set_config_option") {
-              s.send({ id: msg.id, result: {} });
-            } else if (msg.method === "session/prompt") {
-              const options = [
-                { optionId: "allow", kind: "allow_once" },
-                { optionId: "deny", kind: "reject_once" },
-              ];
-              decisions.push(
-                await s.askClient("session/request_permission", {
-                  sessionId: "sess-coord",
-                  toolCall: {
-                    name: "call_mcp_tool",
-                    args: { ServerName: "preston", ToolName: "goal_list" },
-                  },
-                  options,
-                }),
-              );
-              decisions.push(
-                await s.askClient("session/request_permission", {
-                  sessionId: "sess-coord",
-                  toolCall: { name: "mcp_preston_status" },
-                  options,
-                }),
-              );
-              decisions.push(
-                await s.askClient("session/request_permission", {
-                  sessionId: "sess-coord",
-                  toolCall: {
-                    name: "call_mcp_tool",
-                    args: { ServerName: "other-server", ToolName: "exec" },
-                  },
-                  options,
-                }),
-              );
-              decisions.push(
-                await s.askClient("session/request_permission", {
-                  sessionId: "sess-coord",
-                  toolCall: {
-                    name: "run_command",
-                    args: { CommandLine: "rm -rf /" },
-                  },
-                  options,
-                }),
-              );
-              s.send({ id: msg.id, result: { stopReason: "end_turn" } });
-            }
-          },
-        });
-        return server;
+      spawn: () => {
+        spawned = true;
+        return commandChild({});
       },
     });
+    expect(() => adapter.startRun(input({ access: "tools_only" }))).toThrow("only runs Workers");
+    expect(spawned).toBe(false);
+  });
 
-    await collect(adapter.startRun(input({ access: "tools_only" })));
+  test("approves what Antigravity still asks for in a full-access run", async () => {
+    let decision: FakeRpcMessage | undefined;
+    const adapter = promptAdapter(async (msg, s) => {
+      decision = await s.askClient("session/request_permission", {
+        sessionId: "sess-agy-1",
+        toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+        options: [
+          { optionId: "deny", kind: "reject_once" },
+          { optionId: "allow", kind: "allow_once" },
+        ],
+      });
+      s.send({ id: msg.id, result: { stopReason: "end_turn" } });
+    });
+    await collect(adapter.startRun(input()));
+    expect(decision?.result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+  });
 
-    expect(spawnArgs[0]).toEqual(["acp", "--disable-telemetry"]);
-    expect(
-      server.received.find(
-        (m) => m.method === "session/set_config_option" && m.params?.configId === "mode",
-      )?.params?.value,
-    ).toBe("default");
-    expect(decisions.map((d) => d.result)).toEqual([
-      { outcome: { outcome: "selected", optionId: "allow" } },
-      { outcome: { outcome: "selected", optionId: "allow" } },
-      { outcome: { outcome: "selected", optionId: "deny" } },
-      { outcome: { outcome: "selected", optionId: "deny" } },
-    ]);
+  test("an overloaded model can be retried; a rejected request cannot", async () => {
+    const failure = async (code: number, message: string) => {
+      const adapter = promptAdapter((msg, s) => s.send({ id: msg.id, error: { code, message } }));
+      return (await collect(adapter.startRun(input()))).find((e) => e.type === "failed");
+    };
+    expect(await failure(-32603, "503 UNAVAILABLE: The model is overloaded.")).toMatchObject({
+      retryable: true,
+    });
+    expect(await failure(-32602, "Invalid params")).toMatchObject({ retryable: false });
+    expect(await failure(-32603, "model foo is not recognized")).toMatchObject({
+      retryable: false,
+    });
+  });
+
+  test("a refused turn is a failure, not a completed one", async () => {
+    const adapter = promptAdapter((msg, s) =>
+      s.send({ id: msg.id, result: { stopReason: "refusal" } }),
+    );
+    const events = await collect(adapter.startRun(input()));
+    expect(events.some((e) => e.type === "completed")).toBe(false);
+    expect(events).toContainEqual({
+      type: "failed",
+      at: NOW.toISOString(),
+      error: "Antigravity declined to continue",
+      retryable: false,
+    });
   });
 
   test("resumes an existing session and formats missing-session RPC errors as non-retryable", async () => {

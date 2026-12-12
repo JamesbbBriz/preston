@@ -4,7 +4,7 @@ import type { Outbox } from "../channels/outbox.js";
 import type { ChannelKind } from "../channels/types.js";
 import { type Clock, isoNow, type Timer } from "../clock.js";
 import type { ConfigManager } from "../config/config.js";
-import type { Config } from "../config/schema.js";
+import { type Config, type CoordinatorAgent, canCoordinate } from "../config/schema.js";
 import type { GoalEvent } from "../goals/engine.js";
 import { signInHow } from "../goals/messages.js";
 import type { GoalStore } from "../goals/store.js";
@@ -438,11 +438,11 @@ export class Coordinator {
   }
 
   /** Another agent the user allowed Preston to balance onto, with quota headroom now. */
-  private async alternative(primary: AgentKind): Promise<AgentKind | undefined> {
+  private async alternative(primary: AgentKind): Promise<CoordinatorAgent | undefined> {
     const { agents } = this.deps.config.get();
     if (!agents.balanceByQuota) return undefined;
     for (const agent of agents.enabled) {
-      if (agent === primary || !this.deps.adapters.get(agent)) continue;
+      if (agent === primary || !canCoordinate(agent) || !this.deps.adapters.get(agent)) continue;
       if (this.deps.quota.coordinatorBlock(agent)) continue;
       if (await this.deps.quota.headroom(agent)) return agent;
     }
@@ -583,11 +583,11 @@ function replyTarget(input: CoordinatorInput): ReplyTarget | undefined {
  */
 const MODEL_FAILURE = [
   /issue with the selected model/i,
-  /\b(?:unknown|invalid|unsupported|unrecognized) (?:model|effort|reasoning effort|thought_level|thinking level)\b/i,
+  /\b(?:unknown|invalid|unsupported|unrecognized) (?:model|effort|reasoning effort)\b/i,
   /\bmodel[_ ]?not[_ ]?found\b/i,
-  /\bmodel\b[^.\n]{0,80}\b(?:does not exist|doesn't exist|not found|not available|unavailable|not supported|isn't supported|not recognized|may not exist)\b/i,
+  /\bmodel\b[^.\n]{0,80}\b(?:does not exist|doesn't exist|not found|not available|unavailable|not supported|isn't supported|may not exist)\b/i,
   /\b(?:do not|don't|does not|doesn't) have access to (?:the )?(?:selected )?model\b/i,
-  /\b(?:effort|thought_level|thinking level)\b[^.\n]{0,60}\b(?:not supported|unsupported|invalid|not available)\b/i,
+  /\beffort\b[^.\n]{0,60}\b(?:not supported|unsupported|invalid|not available)\b/i,
 ];
 
 export function isModelFailure(error: string): boolean {
