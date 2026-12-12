@@ -126,6 +126,7 @@ describe("which agent a new Goal goes to", () => {
         },
       });
       const created = await t.call(p, "goal_create", { projectPath: tempDir("p"), brief: brief() });
+      await waitFor(() => p.rt.goal(created.goalId)?.endedAt, { what: "goal to finish" });
       return created.agent;
     };
     const spentThirdParty = [reading("agy:gemini-5h", 10), reading("agy:3p-weekly", 100)];
