@@ -27,6 +27,8 @@ export interface QuotaDeps {
   log: Logger;
   settings(): Config["quota"];
   adapter(kind: AgentKind): WorkerAdapter | undefined;
+  /** The model configured for this agent's Workers, if any. */
+  workerModel(kind: AgentKind): string | undefined;
   /** Runs waiting on this bucket, longest wait first. */
   waitingRuns(bucket: string): string[];
   /** Resumes a Run that waited on a bucket; false if it no longer waits. */
@@ -165,7 +167,8 @@ export class QuotaMonitor {
 
   /**
    * Headroom, and when the agent is expected to have quota again (milliseconds) if it has none
-   * and that is known. "Room" means below `quota.headroomPercent` of every metered window.
+   * and that is known. "Room" means below `quota.headroomPercent` of every metered window that
+   * counts against the model its Workers use.
    */
   async headroomInfo(agent: AgentKind): Promise<Headroom> {
     const known = this.headroomKnown(agent);
@@ -173,8 +176,11 @@ export class QuotaMonitor {
     if (!known.ok || !adapter?.readQuota) return known;
     try {
       const { headroomPercent } = this.deps.settings();
+      const model = this.deps.workerModel(agent);
       const full = (await adapter.readQuota()).filter(
-        (r) => r.available === false || (r.usedPercent ?? 0) >= headroomPercent,
+        (r) =>
+          (r.available === false || (r.usedPercent ?? 0) >= headroomPercent) &&
+          (adapter.metersModel?.(r.bucket, model) ?? true),
       );
       const resets = full.flatMap((r) => parseTime(r.resetsAt) ?? []);
       return { ok: full.length === 0, resetsAt: resets.length ? Math.min(...resets) : undefined };

@@ -1,8 +1,8 @@
 # Workers run with full access
 
-Preston's users want work done, not permission prompts, and unattended agents have nobody to answer them. Workers therefore run with everything the user's own account can do: Claude Code with `--dangerously-skip-permissions`, Codex with the `danger-full-access` sandbox, accepting anything it still asks. Preston adds no sandbox, no approval policy and no escalation of its own. The Brief's checks and the commands a Worker suggests also run directly on the user's machine, as CI would.
+Preston's users want work done, not permission prompts, and unattended agents have nobody to answer them. Workers therefore run with everything the user's own account can do: Claude Code with `--dangerously-skip-permissions`, Codex with the `danger-full-access` sandbox, Antigravity with `--dangerously-skip-permissions`, accepting anything they still ask. Preston adds no sandbox, no approval policy and no escalation of its own. The Brief's checks and the commands a Worker suggests also run directly on the user's machine, as CI would.
 
-The Coordinator is the exception. It reads text nobody vetted (Worker messages, repository files, chat from non-owners), and the only thing it needs is Preston's own tools, so it gets those and nothing else: Claude Code with no built-in tools (`--tools ""`), Codex with a read-only sandbox.
+The Coordinator is the exception. It reads text nobody vetted (Worker messages, repository files, chat from non-owners), and the only thing it needs is Preston's own tools, so it gets those and nothing else: Claude Code with no built-in tools (`--tools ""`), Codex with a read-only sandbox. An agent that cannot be limited this way cannot be the Coordinator: Antigravity runs Workers only, because allow rules in the user's own Antigravity settings run tools without asking Preston.
 
 What still limits a Worker, none of it enforced by Preston:
 

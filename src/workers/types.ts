@@ -3,7 +3,7 @@
  * Adapters translate a native CLI protocol into these shapes. Keep changes additive.
  */
 
-export type AgentKind = "claude" | "codex" | "fake";
+export type AgentKind = "claude" | "codex" | "agy" | "fake";
 
 export interface AgentDetection {
   installed: boolean;
@@ -132,6 +132,11 @@ export interface WorkerAdapter {
   startRun(input: StartRunInput): RunHandle;
   /** Token-free quota read, where the provider supports one. */
   readQuota?(): Promise<QuotaReading[]>;
+  /**
+   * Whether a `readQuota` bucket counts against work on `model` (unset: the agent's own default),
+   * for a provider that meters model families apart. Absent means every bucket counts.
+   */
+  metersModel?(bucket: string, model: string | undefined): boolean;
   listModels?(): Promise<ModelInfo[]>;
   /** Bring the CLI up to date using its own updater. Only called when no Run uses this CLI. */
   update?(): Promise<UpdateResult>;

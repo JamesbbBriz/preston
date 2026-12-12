@@ -9,7 +9,7 @@ import { Router } from "./channels/router.js";
 import type { Channel } from "./channels/types.js";
 import { type Clock, systemClock } from "./clock.js";
 import { ConfigManager, type ConfigPatch, configSecrets } from "./config/config.js";
-import type { Config } from "./config/schema.js";
+import { type Config, workerSettings } from "./config/schema.js";
 import { Coordinator } from "./coordinator/coordinator.js";
 import { Inbox } from "./coordinator/inbox.js";
 import { GoalEngine } from "./goals/engine.js";
@@ -215,6 +215,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     log: log.child("quota"),
     settings: () => config.get().quota,
     adapter: (kind) => adapters.get(kind),
+    workerModel: (kind) => workerSettings(config.get().workers, kind).model,
     waitingRuns: (bucket) => store.waitingRuns(bucket).map((r) => r.id),
     resumeRun: (runId, probe) => engineRef?.resumeFromQuota(runId, probe) ?? false,
     resumeCoordinator: (probe) => coordinatorRef?.resume(probe) ?? false,

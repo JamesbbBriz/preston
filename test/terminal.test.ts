@@ -49,10 +49,12 @@ test("first run: choose the agent, hand setup to the Coordinator, chat, and leav
   expect(agents.map((a) => [a.agent, a.installed])).toEqual([
     ["claude", false],
     ["codex", false],
+    ["agy", false],
     ["fake", true],
   ]);
   expect(agents.find((a) => a.agent === "claude")?.problem).toMatch(/Claude Code isn't installed/);
   expect(agents.find((a) => a.agent === "codex")?.problem).toMatch(/Codex isn't installed/);
+  expect(agents.find((a) => a.agent === "agy")?.problem).toMatch(/Antigravity isn't installed/);
   input.write("\n");
   await waitFor(() => screen.includes("Welcome! You're all set."), {
     what: "the Coordinator's welcome",

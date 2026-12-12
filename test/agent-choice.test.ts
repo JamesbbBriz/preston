@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { type FakeScript, fakeAdapterFactory } from "../src/workers/fake/index.js";
+import { agyBucketMetersModel } from "../src/workers/agy/mapping.js";
+import {
+  type FakeAdapter,
+  type FakeScript,
+  fakeAdapterFactory,
+} from "../src/workers/fake/index.js";
 import type { QuotaReading } from "../src/workers/types.js";
 import {
   brief,
@@ -92,6 +97,45 @@ describe("which agent a new Goal goes to", () => {
     });
 
     expect((await start()).agent).toBe("fake");
+  });
+
+  test("Antigravity is judged by the allowance its Worker model uses", async () => {
+    const choose = async (readings: QuotaReading[], model?: string) => {
+      const t = teacher(tempDir("project"));
+      const agy = fakeAdapterFactory({
+        agent: "agy",
+        quota: () => readings,
+        worker: reportingWorker,
+      });
+      const p = await startPreston({
+        scenario: {
+          coordinator: t.coordinator,
+          worker: reportingWorker,
+          quota: () => [reading("fake:5h", 95)],
+        },
+        adapters: {
+          agy: (ctx) => ({
+            ...(agy.factory(ctx) as FakeAdapter),
+            metersModel: agyBucketMetersModel,
+          }),
+        },
+        config: {
+          ...TEST_CONFIG,
+          agents: { enabled: ["fake", "agy"], balanceByQuota: true },
+          ...(model ? { workers: { agy: { model } } } : {}),
+        },
+      });
+      const created = await t.call(p, "goal_create", { projectPath: tempDir("p"), brief: brief() });
+      await waitFor(() => p.rt.goal(created.goalId)?.endedAt, { what: "goal to finish" });
+      return created.agent;
+    };
+    const spentThirdParty = [reading("agy:gemini-5h", 10), reading("agy:3p-weekly", 100)];
+    const spentGemini = [reading("agy:gemini-5h", 100), reading("agy:3p-weekly", 10)];
+
+    expect(await choose(spentThirdParty)).toBe("agy");
+    expect(await choose(spentThirdParty, "claude-sonnet-5-5")).toBe("fake");
+    expect(await choose(spentGemini)).toBe("fake");
+    expect(await choose(spentGemini, "claude-sonnet-5-5")).toBe("agy");
   });
 
   test("a threshold outside 1 to 100 is refused", async () => {

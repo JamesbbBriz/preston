@@ -4,7 +4,24 @@ import { languageSchema } from "../i18n/index.js";
 const MINUTE = 60_000;
 const ms = (fallback: number) => z.number().int().positive().default(fallback);
 
-export const agentKindSchema = z.enum(["claude", "codex", "fake"]);
+export const agentKindSchema = z.enum(["claude", "codex", "agy", "fake"]);
+
+/**
+ * The agents that may do Preston's own thinking. The Coordinator reads untrusted text, so its agent
+ * must be limited to Preston's tools (ADR 0003). Antigravity cannot be: the allow rules in the
+ * user's own Antigravity settings run tools without asking Preston.
+ */
+export const coordinatorAgentSchema = agentKindSchema.exclude(["agy"], {
+  error: (issue) =>
+    issue.input === "agy"
+      ? "Antigravity can only be a Worker; choose Claude Code or Codex for Preston's own thinking"
+      : undefined,
+});
+export type CoordinatorAgent = z.infer<typeof coordinatorAgentSchema>;
+
+export function canCoordinate(agent: z.infer<typeof agentKindSchema>): agent is CoordinatorAgent {
+  return coordinatorAgentSchema.safeParse(agent).success;
+}
 
 const modelSettings = {
   /** Unset means: inherit the user's own CLI configuration (or the Coordinator default). */
@@ -33,7 +50,7 @@ export const configSchema = z.strictObject({
     .prefault({}),
   coordinator: z
     .strictObject({
-      agent: agentKindSchema.optional(),
+      agent: coordinatorAgentSchema.optional(),
       ...modelSettings,
     })
     .prefault({}),
@@ -43,6 +60,7 @@ export const configSchema = z.strictObject({
       /** Settings for Workers on one agent; they win over the two above for that agent. */
       claude: z.strictObject(modelSettings).optional(),
       codex: z.strictObject(modelSettings).optional(),
+      agy: z.strictObject(modelSettings).optional(),
     })
     .prefault({}),
   verification: z
@@ -210,7 +228,8 @@ export function workerSettings(
   workers: Config["workers"],
   agent: z.infer<typeof agentKindSchema>,
 ): { model?: string | undefined; effort?: string | undefined } {
-  const own = agent === "claude" || agent === "codex" ? workers[agent] : undefined;
+  const own =
+    agent === "claude" || agent === "codex" || agent === "agy" ? workers[agent] : undefined;
   return { model: own?.model ?? workers.model, effort: own?.effort ?? workers.effort };
 }
 

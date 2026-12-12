@@ -1,6 +1,7 @@
 import type { Clock } from "../clock.js";
 import type { Logger } from "../log.js";
 import type { ToolClient } from "../mcp/tools.js";
+import { type AgyAdapterOptions, createAgyAdapter } from "./agy/index.js";
 import { type ClaudeAdapterOptions, createClaudeAdapter } from "./claude/index.js";
 import { type CodexAdapterOptions, createCodexAdapter } from "./codex/index.js";
 import { agentEnv } from "./env.js";
@@ -21,6 +22,7 @@ export type AdapterFactories = Partial<Record<AgentKind, AdapterFactory>>;
 const LABELS: Record<AgentKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
+  agy: "Antigravity",
   fake: "Fake agent",
 };
 
@@ -29,18 +31,19 @@ export function agentLabel(kind: AgentKind): string {
 }
 
 /** The agents a user can choose during setup, in order of preference. */
-export const USER_AGENTS: readonly AgentKind[] = ["claude", "codex"];
+export const USER_AGENTS: readonly AgentKind[] = ["claude", "codex", "agy"];
 
 export interface BuiltinAdapterOptions {
   /** Environment the agent CLIs start from; defaults to Preston's own. Nested-session variables are removed. */
   env?: NodeJS.ProcessEnv;
   claude?: Omit<ClaudeAdapterOptions, "env" | "now">;
   codex?: Omit<CodexAdapterOptions, "env" | "now">;
+  agy?: Omit<AgyAdapterOptions, "env" | "now">;
 }
 
 /**
- * The adapters Preston ships: the user's own Claude Code and Codex CLIs. Every process they
- * start gets `agentEnv(...)`, so a daemon started from inside an agent session does not make
+ * The adapters Preston ships: the user's own Claude Code, Codex and Antigravity CLIs. Every process
+ * they start gets `agentEnv(...)`, so a daemon started from inside an agent session does not make
  * its agents believe they are nested in it. The fake adapter is never part of this list; it is
  * only added through the test environment variable (see daemon).
  */
@@ -56,6 +59,12 @@ export function builtinAdapters(options: BuiltinAdapterOptions = {}): AdapterFac
     codex: (ctx) =>
       createCodexAdapter({
         ...options.codex,
+        env: agentEnv(options.env ?? process.env),
+        now: now(ctx),
+      }),
+    agy: (ctx) =>
+      createAgyAdapter({
+        ...options.agy,
         env: agentEnv(options.env ?? process.env),
         now: now(ctx),
       }),

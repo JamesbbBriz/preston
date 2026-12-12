@@ -1,5 +1,6 @@
 import { TERMINAL_CONVERSATION } from "../channels/terminal.js";
 import type { ConfigManager } from "../config/config.js";
+import { type CoordinatorAgent, canCoordinate } from "../config/schema.js";
 import type { Coordinator } from "../coordinator/coordinator.js";
 import type { Language } from "../i18n/index.js";
 import { type Adapters, agentLabel } from "../workers/registry.js";
@@ -32,9 +33,12 @@ export interface SetupDeps {
   channelsNeedingPairing(): string[];
 }
 
-/** Preston thinks with Codex when the user uses it, otherwise with the first agent chosen. */
-export function defaultCoordinator(agents: readonly AgentKind[]): AgentKind {
-  return agents.includes("codex") ? "codex" : (agents[0] as AgentKind);
+/**
+ * Preston thinks with Codex when the user uses it, otherwise with the first agent chosen that can
+ * (undefined when none can, see `coordinatorAgentSchema`).
+ */
+export function defaultCoordinator(agents: readonly AgentKind[]): CoordinatorAgent | undefined {
+  return agents.includes("codex") ? "codex" : agents.find(canCoordinate);
 }
 
 /**
@@ -82,8 +86,13 @@ export class Setup {
       );
     }
     const coordinator = choice.coordinator ?? defaultCoordinator(agents);
-    if (!agents.includes(coordinator)) {
+    if (coordinator && !agents.includes(coordinator)) {
       throw new Error(`${agentLabel(coordinator)} is not one of the agents chosen.`);
+    }
+    if (!coordinator || !canCoordinate(coordinator)) {
+      throw new Error(
+        `${agentLabel(coordinator ?? (agents[0] as AgentKind))} can do the work, but Preston's own thinking needs Claude Code or Codex.`,
+      );
     }
     this.deps.config.update(
       {

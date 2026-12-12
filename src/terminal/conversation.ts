@@ -1,5 +1,6 @@
 import { clearLine, createInterface, cursorTo } from "node:readline";
 import type { Readable, Writable } from "node:stream";
+import { canCoordinate } from "../config/schema.js";
 import { connectToDaemon } from "../daemon/ensure.js";
 import { ensureStartAtLogin, type StartAtLoginResult } from "../daemon/start-at-login.js";
 import type { HomePaths } from "../home.js";
@@ -32,16 +33,18 @@ export interface TerminalOptions {
 const installHelp = () =>
   pick({
     en: [
-      "Preston works through a coding agent already on your computer: Claude Code or Codex.",
+      "Preston works through a coding agent already on your computer: Claude Code, Codex or Antigravity.",
       "Install one and sign in to it, then run `preston` again:",
       "- Claude Code: https://claude.com/claude-code",
       "- Codex: https://developers.openai.com/codex",
+      "- Antigravity (works alongside one of the other two): https://antigravity.google",
     ],
     "zh-CN": [
-      "Preston 通过您电脑上已有的编程助手工作：Claude Code 或 Codex。",
+      "Preston 通过您电脑上已有的编程助手工作：Claude Code、Codex 或 Antigravity。",
       "请先安装并登录其中一个，然后再次运行 `preston`：",
       "- Claude Code: https://claude.com/claude-code",
       "- Codex: https://developers.openai.com/codex",
+      "- Antigravity（需与前两者之一搭配使用）: https://antigravity.google",
     ],
   }).join("\n");
 
@@ -205,8 +208,22 @@ export async function chooseAgents(
       "zh-CN": `欢迎使用 Preston。我在这台电脑上找到了 ${describe(installed)}。`,
     }),
   );
-  const [first] = installed as [SetupAgent, ...SetupAgent[]];
-  if (installed.length === 1) {
+  // Preston's own thinking needs an agent that can be limited to Preston's tools.
+  const thinkers = installed.filter((a) => canCoordinate(a.agent));
+  const [first] = thinkers;
+  if (!first) {
+    print(
+      [
+        pick({
+          en: `${installed.map((a) => a.label).join(", ")} can do the work, but Preston's own thinking needs Claude Code or Codex as well.`,
+          "zh-CN": `${installed.map((a) => a.label).join("、")} 可以执行工作，但 Preston 自己的思考还需要 Claude Code 或 Codex。`,
+        }),
+        installHelp(),
+      ].join("\n"),
+    );
+    return undefined;
+  }
+  const confirmOnly = async () => {
     const question = pick({
       en: `Shall I use ${first.label}? [Y/n] `,
       "zh-CN": `使用 ${first.label} 吗？[Y/n] `,
@@ -221,7 +238,8 @@ export async function chooseAgents(
       }),
     );
     return undefined;
-  }
+  };
+  if (installed.length === 1) return confirmOnly();
   const all = pick({
     en: "Shall I use all of them, balanced by how much quota each has left? (recommended) [Y/n] ",
     "zh-CN": "是否全部使用，并按各自剩余额度来分配？（推荐）[Y/n] ",
@@ -231,20 +249,22 @@ export async function chooseAgents(
     return {
       agents,
       balanceByQuota: true,
-      coordinator: await chooseThinker(ask, print, installed),
+      coordinator: await chooseThinker(ask, print, thinkers),
       language,
     };
   }
-  const menu = installed.map((a, i) => `${i + 1}) ${a.label}`).join("  ");
+  // One agent alone must also be able to do the thinking.
+  if (thinkers.length === 1) return confirmOnly();
+  const menu = thinkers.map((a, i) => `${i + 1}) ${a.label}`).join("  ");
   for (;;) {
     const which = pick({ en: "Which one should I use?", "zh-CN": "使用哪一个？" });
     const answer = (await ask(`${which} ${menu}: `)).trim();
-    const picked = installed[Number.parseInt(answer, 10) - 1];
+    const picked = thinkers[Number.parseInt(answer, 10) - 1];
     if (picked) return { agents: [picked.agent], balanceByQuota: false, language };
     print(
       pick({
-        en: `Please answer with a number from 1 to ${installed.length}.`,
-        "zh-CN": `请输入 1 到 ${installed.length} 之间的数字。`,
+        en: `Please answer with a number from 1 to ${thinkers.length}.`,
+        "zh-CN": `请输入 1 到 ${thinkers.length} 之间的数字。`,
       }),
     );
   }
@@ -252,13 +272,14 @@ export async function chooseAgents(
 
 /**
  * Which of the agents the user will use does Preston's own thinking (the Coordinator). Codex is
- * offered first and is the default (Enter); the others follow.
+ * offered first and is the default (Enter); the others follow. Not asked when only one of them can.
  */
 async function chooseThinker(
   ask: (question: string) => Promise<string>,
   print: (text: string) => void,
   agents: SetupAgent[],
 ): Promise<AgentKind> {
+  if (agents.length === 1) return (agents[0] as SetupAgent).agent;
   const preferred = defaultCoordinator(agents.map((a) => a.agent));
   const options = [
     ...agents.filter((a) => a.agent === preferred),

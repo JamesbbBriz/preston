@@ -114,4 +114,43 @@ describe("Worker model and effort per agent", () => {
     expect(reason).toContain("isn't a Claude model name");
     expect(reason).toContain("workers.claude or workers.codex");
   });
+
+  test("Antigravity Workers accept per-agent workers.agy model and effort overrides", async () => {
+    const t = teacher(tempDir("project-agy"));
+    const agy = fakeAdapterFactory({ agent: "agy", worker: reportingWorker });
+    const p = await startPreston({
+      scenario: { coordinator: t.coordinator, worker: reportingWorker },
+      adapters: {
+        agy: (ctx) => ({
+          ...(agy.factory(ctx) as FakeAdapter),
+          listModels: async () => [
+            {
+              id: "gemini-4-carbon",
+              displayName: "Gemini 4 Carbon",
+              isDefault: true,
+              efforts: ["low", "medium", "high"],
+            },
+            {
+              id: "gemini-4-neon",
+              displayName: "Gemini 4 Neon",
+              efforts: ["low", "medium", "high", "xhigh"],
+            },
+          ],
+        }),
+      },
+      config: {
+        ...TEST_CONFIG,
+        agents: { enabled: ["agy"] },
+        workers: { effort: "medium", agy: { model: "gemini-4-neon", effort: "xhigh" } },
+      },
+    });
+
+    const created = await t.call(p, "goal_create", { projectPath: tempDir("p"), brief: brief() });
+    await waitFor(() => p.rt.goal(created.goalId)?.endedAt, { what: "goal to finish" });
+
+    expect(agy.adapter().calls.at(-1)?.input).toMatchObject({
+      model: "gemini-4-neon",
+      effort: "xhigh",
+    });
+  });
 });
