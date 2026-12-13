@@ -214,6 +214,18 @@ export const configSchema = z.strictObject({
       contextChars: z.number().int().min(0).max(20_000).default(2_000),
     })
     .prefault({}),
+  webhooks: z
+    .strictObject({
+      /** Listen for authenticated inbound webhooks on a local HTTP endpoint. Off by default. */
+      enabled: z.boolean().default(false),
+      /** Interface the webhook listener binds to. Localhost by default. */
+      host: z.string().min(1).default("127.0.0.1"),
+      /** TCP port for the webhook listener (0 asks the OS for an ephemeral port). */
+      port: z.number().int().min(0).max(65_535).default(0),
+      /** Largest accepted request body, in bytes. Larger requests are rejected with 413. */
+      maxBodyBytes: z.number().int().min(1_024).max(1_048_576).default(65_536),
+    })
+    .prefault({}),
   /** Per-Channel settings (pairing, credentials), keyed by Channel kind. */
   channels: z.record(z.string(), z.unknown()).default({}),
 });

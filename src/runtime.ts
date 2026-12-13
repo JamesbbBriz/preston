@@ -46,6 +46,9 @@ import { type Db, openDatabase } from "./store/db.js";
 import { ProcessTracker } from "./supervisor/processes.js";
 import type { RunHealth } from "./supervisor/stalls.js";
 import { PRESTON_VERSION } from "./version.js";
+import { WebhookServer } from "./webhooks/server.js";
+import { WebhookService } from "./webhooks/service.js";
+import { registerWebhookTools } from "./webhooks/tools.js";
 import { ModelCatalog } from "./workers/models.js";
 import {
   type AdapterFactories,
@@ -125,6 +128,8 @@ export interface Runtime {
   readonly standing: StandingOrders;
   readonly schedules: Scheduler;
   readonly memory: Memory;
+  readonly webhooks: WebhookService;
+  readonly webhookServer: WebhookServer;
 }
 
 const DEFAULT_MCP_COMMAND = {
@@ -139,6 +144,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const redactor = new Redactor();
   const addSecret = (secret: string) => redactor.add(secret);
   let chat: ChatChannels | undefined;
+  let webhookServerRef: WebhookServer | undefined;
   const log = createLogger({ dir: paths.logs, clock, redactor, mirror: options.logToStderr });
   const db: Db = openDatabase(paths.db);
   const config = new ConfigManager({
@@ -151,6 +157,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       for (const secret of configSecrets(c)) redactor.add(secret);
       setLanguage(c.language);
       chat?.onConfigChange(c);
+      webhookServerRef?.onConfigChange(c.webhooks);
     },
   });
 
@@ -357,6 +364,21 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     standingOrderIds: (scope) =>
       standing.applicable({ audience: "worker", ...scope }).map((order) => order.id),
   });
+  const webhooks = new WebhookService({
+    db,
+    clock,
+    log: log.child("webhooks"),
+    engine,
+    outbox,
+    addSecret,
+    baseUrl: () => webhookServerRef?.baseUrl() ?? null,
+  });
+  const webhookServer = new WebhookServer({
+    config: () => config.get().webhooks,
+    service: webhooks,
+    log: log.child("webhooks.http"),
+  });
+  webhookServerRef = webhookServer;
   registerWorkerTools(tools, {
     engine: engine,
     questions,
@@ -384,12 +406,19 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     outbox,
     clock,
     review: reviewer,
+    webhookServer,
   });
   registerLandingTools(tools, { landing });
   const requireOwnerTurn = ownerTurnGuard(coordinator);
   registerStandingTools(tools, { standing, requireOwnerTurn });
   registerScheduleTools(tools, { scheduler, coordinator, requireOwnerTurn });
   registerMemoryTools(tools, { memory, coordinator, requireOwnerTurn });
+  registerWebhookTools(tools, {
+    service: webhooks,
+    server: webhookServer,
+    config,
+    requireOwnerTurn,
+  });
   registerSetupTools(tools, {
     chat: chatChannels,
     hub,
@@ -521,6 +550,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       landing.start();
       quota.start();
       scheduler.start();
+      await webhookServer.start();
       coordinator.resume();
       // After recovery: Runs recovered above count as using their CLI, so updates wait for them.
       updater.start();
@@ -534,6 +564,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       selfUpdater?.stop();
       reviewer.stop();
       quota.stop();
+      await webhookServer.stop();
       await scheduler.stop();
       await landing.stop();
       // Both mark themselves stopping synchronously, before parked waits are released.
@@ -562,5 +593,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     standing,
     schedules: scheduler,
     memory,
+    webhooks,
+    webhookServer,
   };
 }

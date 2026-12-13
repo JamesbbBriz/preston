@@ -20,6 +20,7 @@ import type { Questions } from "../questions/questions.js";
 import type { QuotaMonitor } from "../quota/monitor.js";
 import { renderDigest } from "../review/digest.js";
 import type { Reviewer } from "../review/reviewer.js";
+import type { WebhookServer } from "../webhooks/server.js";
 import type { ModelCatalog } from "../workers/models.js";
 import { type Adapters, agentLabel } from "../workers/registry.js";
 import { ownerTurnGuard } from "./owner-turn.js";
@@ -39,6 +40,7 @@ export interface CoordinatorToolDeps {
   outbox: Outbox;
   clock: Clock;
   review: Pick<Reviewer, "digest">;
+  webhookServer?: Pick<WebhookServer, "idle">;
 }
 
 /**
@@ -418,6 +420,7 @@ export function registerCoordinatorTools(registry: ToolRegistry, deps: Coordinat
         const warnings = await checkChange(deps, config.get(), next);
         const { version, config: updated } = config.update(patch, reason);
         await deps.chat.idle();
+        await deps.webhookServer?.idle();
         return {
           version,
           config: maskConfig(updated),
@@ -444,10 +447,12 @@ export function registerCoordinatorTools(registry: ToolRegistry, deps: Coordinat
     description: "Restore an earlier config version (recorded as a new version).",
     roles,
     input: z.strictObject({ version: z.number().int().min(1) }),
-    handler: ({ version }) => {
+    handler: async ({ version }) => {
       requireOwnerTurn();
       try {
         const result = config.rollback(version);
+        await deps.chat.idle();
+        await deps.webhookServer?.idle();
         return { version: result.version, config: maskConfig(result.config) };
       } catch (err) {
         if (err instanceof ConfigError) throw new ToolError(err.message);

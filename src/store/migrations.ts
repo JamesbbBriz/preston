@@ -1,5 +1,6 @@
 import { AGENT_CLI_MIGRATION } from "../agents/migration.js";
 import { LANDING_MIGRATION } from "../landing/migration.js";
+import { WEBHOOKS_MIGRATION } from "../webhooks/migration.js";
 
 /**
  * Forward-only, numbered schema migrations. Migration N is `MIGRATIONS[N - 1]` and the applied
@@ -277,4 +278,6 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE outbox ADD COLUMN files TEXT;
   `,
+  // 8: Authenticated inbound webhooks and their delivery history.
+  WEBHOOKS_MIGRATION,
 ];
