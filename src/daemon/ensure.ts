@@ -12,7 +12,7 @@ const POLL_MS = 150;
 export function spawnDaemon(
   paths: HomePaths,
   cliPath: string,
-): { exited: () => number | null | undefined; outputPath: string } {
+): { exited: () => number | null | undefined; outputPath: string; stop: () => void } {
   ensureHome(paths);
   const outputPath = join(paths.logs, "daemon.out");
   const output = openSync(outputPath, "a", 0o600);
@@ -32,7 +32,17 @@ export function spawnDaemon(
     exited = code;
   });
   child.unref();
-  return { exited: () => exited, outputPath };
+  return {
+    exited: () => exited,
+    outputPath,
+    stop: () => {
+      try {
+        child.kill();
+      } catch {
+        // Already gone.
+      }
+    },
+  };
 }
 
 /** Asks a running daemon to shut down and waits until it no longer answers. */
@@ -72,7 +82,22 @@ export async function connectToDaemon(paths: HomePaths, cliPath: string): Promis
   throw new Error(`Preston's background service did not start.\n${tail(outputPath)}`);
 }
 
-async function tryConnect(paths: HomePaths): Promise<IpcClient | undefined> {
+/** Waits until a daemon answers `health`, up to `timeoutMs`. */
+export async function waitForHealth(paths: HomePaths, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const client = await tryConnect(paths);
+    if (client) {
+      client.close();
+      return true;
+    }
+    await delay(500);
+  }
+  return false;
+}
+
+/** A connection to the running daemon, or undefined when none answers (never starts one). */
+export async function tryConnect(paths: HomePaths): Promise<IpcClient | undefined> {
   if (!existsSync(paths.ipcToken)) return undefined;
   try {
     const client = await IpcClient.connect(paths.endpoint, paths.ipcToken);

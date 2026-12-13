@@ -16,6 +16,7 @@ import { GoalEngine } from "./goals/engine.js";
 import { type AgentBlock, statusText } from "./goals/status.js";
 import { type Goal, GoalStore, type Run, type Verification } from "./goals/store.js";
 import { ensureHome, type HomePaths, homePaths } from "./home.js";
+import { HomeMover, type MoveRequest } from "./homemove/mover.js";
 import { pick, setLanguage } from "./i18n/index.js";
 import type { Exec } from "./landing/exec.js";
 import { createGhClient, type GitHubClient } from "./landing/github.js";
@@ -84,6 +85,14 @@ export interface RuntimeOptions {
     packageRoot?: string;
     currentVersion?: string;
   };
+  /** Moving the home (`home.move`): stops the daemon and moves it (the daemon process only). */
+  homeMove?: {
+    move(request: MoveRequest): void;
+    /** Puts the worktrees' links back after a move that was cut off. */
+    recover?(request: MoveRequest): void;
+    /** How long the daemon runs before a move starts (tests shorten it). */
+    settleMs?: number;
+  };
   /** Mirror log lines to stderr. */
   logToStderr?: boolean;
   /** How finished work is landed: the GitHub client (default: the `gh` program) and the runner. */
@@ -125,6 +134,7 @@ export interface Runtime {
   readonly standing: StandingOrders;
   readonly schedules: Scheduler;
   readonly memory: Memory;
+  readonly mover: HomeMover;
 }
 
 const DEFAULT_MCP_COMMAND = {
@@ -270,6 +280,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     outbox,
     busy: (agent) => store.usesAgent(agent) || coordinator.usesAgent(agent),
   });
+  let moverRef: HomeMover | undefined;
   const selfUpdate = options.selfUpdate;
   const selfUpdater = selfUpdate
     ? new SelfUpdater({
@@ -282,7 +293,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
         packageRoot: selfUpdate.packageRoot ?? thisPackageRoot(),
         currentVersion: selfUpdate.currentVersion ?? PRESTON_VERSION,
         isIdle: () =>
-          !coordinator.isBusy() && store.listGoals({ finishedLimit: 0 }).every((g) => g.endedAt),
+          !coordinator.isBusy() &&
+          store.listGoals({ finishedLimit: 0 }).every((g) => g.endedAt) &&
+          !["waiting", "moving"].includes(moverRef?.status()?.state ?? ""),
         restart: selfUpdate.restart,
       })
     : undefined;
@@ -344,6 +357,26 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     raiseGoalOutcome: (outcome) => coordinator.submit({ kind: "goal_outcome", ...outcome }),
   });
   engineRef = engine;
+  // Not while the Coordinator thinks, a Worker turn or check runs, a Goal is verifying/landing,
+  // or a self-update is checking/installing.
+  const mover = new HomeMover({
+    paths,
+    clock,
+    log: log.child("home"),
+    canMove: () =>
+      !coordinator.isBusy() &&
+      !engine.hasLiveWork() &&
+      !store.activeGoals().some((g) => g.state === "running" || g.state === "verifying") &&
+      !(selfUpdater?.isChecking() ?? false),
+    ...(options.homeMove
+      ? { move: (request: MoveRequest) => options.homeMove?.move(request) }
+      : {}),
+    ...(options.homeMove?.recover
+      ? { recover: (request: MoveRequest) => options.homeMove?.recover?.(request) }
+      : {}),
+    ...(options.homeMove?.settleMs !== undefined ? { settleMs: options.homeMove.settleMs } : {}),
+  });
+  moverRef = mover;
   const scheduler = new Scheduler({
     db,
     clock,
@@ -526,12 +559,14 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       updater.start();
       selfUpdater?.start();
       reviewer.start();
+      mover.onStart();
     },
     async stop() {
       log.info("preston stopping");
       stopTyping();
       updater.stop();
       selfUpdater?.stop();
+      mover.stop();
       reviewer.stop();
       quota.stop();
       await scheduler.stop();
@@ -562,5 +597,6 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     standing,
     schedules: scheduler,
     memory,
+    mover,
   };
 }

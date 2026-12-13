@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { followMoved } from "../home.js";
 import { errorMessage } from "../log.js";
 import { pathsFor, type ServiceHost, systemServiceHost } from "./host.js";
 import { launchdBackend } from "./launchd.js";
@@ -142,7 +143,10 @@ export function serviceSpec(target: ServiceTarget, host: ServiceHost): ServiceSp
   const nodePath = assertPlain(target.nodePath ?? process.execPath, "Node path");
   const cliPath = assertPlain(target.cliPath, "Preston path");
   const home = assertPlain(target.home, "Preston home");
-  const defaultHome = home === path.join(host.userHome, ".preston");
+  // A default home moved elsewhere (`preston home move`) is still the default: the daemon finds
+  // it through the old folder's pointer or the user's PRESTON_HOME, under the same service names.
+  const standard = path.join(host.userHome, ".preston");
+  const defaultHome = home === standard || home === followMoved(standard);
   const suffix = defaultHome
     ? ""
     : `-${createHash("sha256").update(home).digest("hex").slice(0, 8)}`;

@@ -81,7 +81,7 @@ Everything below is done by telling Preston, not by editing files.
 
 ## Where Preston keeps things
 
-All of Preston's state, config and logs live in `~/.preston` (or `$PRESTON_HOME`), never inside your projects. Its config file is readable only by you, and tokens are masked in its logs, which are in `~/.preston/logs`.
+All of Preston's state, config and logs live in `~/.preston` (or `$PRESTON_HOME`), never inside your projects. Temporary files and the download caches of the coding agents it starts (npm, pip, Go, Playwright and others) go there too. To move it to another folder or drive, run `preston home move <new-folder> --backup <backup-folder>`: Preston moves itself at a quiet moment and keeps the old folder until you delete it (`preston home status` shows where it is; see [docs/data-root.md](docs/data-root.md)). Its config file is readable only by you, and tokens are masked in its logs, which are in `~/.preston/logs`.
 
 To start at login, Preston registers itself with your computer's own service manager, for your user only and without administrator rights:
 

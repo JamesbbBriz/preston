@@ -489,6 +489,11 @@ export class GoalEngine {
     }
   }
 
+  /** Whether any Worker turn or verification check is executing right now. */
+  hasLiveWork(): boolean {
+    return this.live.size > 0 || this.checkAborts.size > 0;
+  }
+
   /** Stops all live work without changing durable state, so the next start recovers it. */
   async stop(): Promise<void> {
     this.stopping = true;

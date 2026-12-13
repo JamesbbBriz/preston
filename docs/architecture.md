@@ -34,7 +34,7 @@ Registration never fails `preston`: an error becomes one plain notice ("Preston 
 
 ## Data
 
-`<home>` is `$PRESTON_HOME` if set, otherwise `~/.preston` on every OS. It holds:
+`<home>` is `$PRESTON_HOME` if set, otherwise `~/.preston` on every OS, following a `moved.json` pointer when the home was moved to another folder (`preston home move`, see [data-root.md](data-root.md)). Every path Preston owns derives from it (`HomePaths` in `src/home.ts`). It holds:
 
 - `config.json`: typed, validated config, plain text, mode 0600 (see the Secrets section of the spec). Every change is also recorded as a version in the database so it can be rolled back.
 - `channels/<kind>.json`: state a chat Channel updates by itself (for example a polling cursor), mode 0600. It is kept out of `config.json` so frequent updates do not become config versions and a rollback never rewinds it.
@@ -44,6 +44,8 @@ Registration never fails `preston`: an error becomes one plain notice ("Preston 
 - `coordinator/`: the working directory of the Coordinator's agent Session.
 - `worktrees/<project-slug>/<goal-id>`: one git worktree per coding Goal (see Projects, worktrees and landing); removed when the work lands or, for Goals that did not land, by the tidy-up described there.
 - `service.json`: what the login service registration last recorded; `service/` holds the Windows launcher and task XML.
+- `tmp/` and `cache/`: the daemon sets `TEMP`/`TMP`/`TMPDIR` to `tmp/` and common developer tool caches (npm, pip, uv, Go, Playwright, Puppeteer, XDG, Hugging Face, ...) to `cache/<tool>` for itself and every Worker, check and git command it starts (`applyHomeProcessEnv`). A user-configured cache is kept (on Windows, when off the system drive).
+- `upgrade/move-home.json`, `home.json`, `moved.json`: a home move request/status, the folders a moved home came from, and in an old folder the pointer to where it went.
 
 Nothing Preston owns is ever written inside a Project. The one unavoidable exception is Git's own bookkeeping: a worktree and its `preston/<goal-id>-<slug>` branch are recorded in the repository's `.git`, and removed again when the work lands (or, for work that did not land, the worktree after a retention period; the branch is kept).
 

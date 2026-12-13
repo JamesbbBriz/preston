@@ -12,7 +12,18 @@ import { z } from "zod";
 import { TerminalChannel } from "../channels/terminal.js";
 import type { Channel } from "../channels/types.js";
 import { agentKindSchema } from "../config/schema.js";
-import { ensureHome, type HomePaths, homePaths, resolveHome } from "../home.js";
+import {
+  applyHomeProcessEnv,
+  ensureHome,
+  type HomePaths,
+  homePaths,
+  ipcEndpoint,
+  resolveHome,
+} from "../home.js";
+import { MoveError, readHomeInfo, undoMove } from "../homemove/move.js";
+import { type MoveRequest, moveInProgress } from "../homemove/mover.js";
+import { moveHomeNow, systemMoveDeps } from "../homemove/process.js";
+import { homeStatus } from "../homemove/status.js";
 import { languageSchema } from "../i18n/index.js";
 import { IpcClient } from "../ipc/client.js";
 import { RPC_ERRORS, RpcCallError } from "../ipc/protocol.js";
@@ -27,8 +38,17 @@ import { type AdapterFactories, BUILTIN_ADAPTERS } from "../workers/registry.js"
 import { spawnDaemon } from "./ensure.js";
 import { AlreadyRunningError, acquireLock, processAlive } from "./lock.js";
 
+/** IPC additions a client may check for in `health`. */
+export const DAEMON_FEATURES = ["home.move"] as const;
+
 /** Test-only: a module whose default export is a FakeScenario. Never documented for users. */
 export const FAKE_AGENT_ENV = "PRESTON_TEST_FAKE_AGENT";
+
+/**
+ * Test-only, and only with the fake agent: how long the daemon runs before a queued home move
+ * starts (`MOVE_SETTLE_MS`), in milliseconds.
+ */
+export const MOVE_SETTLE_ENV = "PRESTON_TEST_MOVE_SETTLE_MS";
 
 export interface DaemonOptions extends Omit<RuntimeOptions, "channels"> {
   /** Fixed Channels to register next to the terminal. Chat Channels are built from config. */
@@ -40,7 +60,9 @@ export interface DaemonOptions extends Omit<RuntimeOptions, "channels"> {
 export interface Daemon {
   readonly runtime: Runtime;
   readonly paths: HomePaths;
-  close(): Promise<void>;
+  /** Stops the daemon; with keepLock, its single-instance lock stays held (see releaseLock). */
+  close(options?: { keepLock?: boolean }): Promise<void>;
+  releaseLock(): void;
 }
 
 /** Starts the daemon in this process: single-instance lock, runtime, and IPC endpoint. */
@@ -51,11 +73,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   // service and `preston` start the daemon at the same moment), so a fresh lock is respected.
   const lock = await acquireLock(
     paths.lock,
-    async (pid) => processAlive(pid) && (lockIsFresh(paths.lock) || (await answers(paths))),
+    // A process moving this home (`home.move`) keeps the lock without answering while it copies.
+    async (pid) =>
+      processAlive(pid) &&
+      (lockIsFresh(paths.lock) || moveInProgress(paths) || (await answers(paths))),
   );
   const terminal = new TerminalChannel();
   let runtime: Runtime | undefined;
   let server: IpcServer | undefined;
+  const aliases: IpcServer[] = [];
   try {
     const token = ensureIpcToken(paths.ipcToken);
     runtime = await createRuntime({
@@ -66,12 +92,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const rt = runtime;
     const stopBusyUpdates = rt.onCoordinatorBusy((busy) => terminal.setBusy(busy));
     let closing: Promise<void> | undefined;
-    const close = () => {
+    const close = (closeOptions: { keepLock?: boolean } = {}) => {
       closing ??= (async () => {
         stopBusyUpdates();
+        await Promise.all(aliases.map((alias) => alias.close()));
         await server?.close();
         await rt.stop();
-        lock.release();
+        if (!closeOptions.keepLock) lock.release();
       })();
       return closing;
     };
@@ -81,9 +108,28 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       log: rt.log.child("ipc"),
       methods: daemonMethods(rt, terminal, options.onShutdownRequest ?? (() => void close())),
     });
+    // A home moved here still answers at the address of the folder it came from, so a client
+    // started before the move (and still holding the old path) keeps working.
+    for (const old of readHomeInfo(paths.root)?.movedFrom ?? []) {
+      const endpoint = ipcEndpoint(old);
+      if (endpoint === paths.endpoint) continue;
+      try {
+        aliases.push(
+          await startIpcServer({
+            endpoint,
+            token,
+            log: rt.log.child("ipc"),
+            methods: daemonMethods(rt, terminal, options.onShutdownRequest ?? (() => void close())),
+          }),
+        );
+      } catch (err) {
+        rt.log.warn("could not answer at the old home's address", { home: old, error: err });
+      }
+    }
     await rt.start();
-    return { runtime: rt, paths, close };
+    return { runtime: rt, paths, close, releaseLock: () => lock.release() };
   } catch (err) {
+    await Promise.all(aliases.map((alias) => alias.close().catch(() => {})));
     await server?.close();
     await runtime?.stop().catch(() => {});
     lock.release();
@@ -107,6 +153,10 @@ export async function runDaemonProcess(env: NodeJS.ProcessEnv = process.env): Pr
     void daemon.close().finally(() => process.exit(0));
   };
   const paths = homePaths(resolveHome(env));
+  // Temporary files and tool caches of everything this daemon starts go under its home.
+  applyHomeProcessEnv(paths, env);
+  // The home it really uses (after a move, not the old path it may have been started with).
+  env.PRESTON_HOME = paths.root;
   // After an update the files on disk are new: stop cleanly, then start a fresh daemon from them.
   const restart = () => {
     void daemon.close().finally(() => {
@@ -118,12 +168,41 @@ export async function runDaemonProcess(env: NodeJS.ProcessEnv = process.env): Pr
       process.exit(0);
     });
   };
+  // Moving the home (`home.move`, at a quiet moment): stop, move, start the daemon there.
+  const moveHome = (request: MoveRequest) => {
+    void moveHomeNow({
+      paths,
+      request,
+      cliPath: realpathSync(process.argv[1] ?? ""),
+      close: () => daemon.close({ keepLock: true }),
+      releaseLock: () => daemon.releaseLock(),
+      log: (message, data) => daemon.runtime.log.info(message, data),
+    })
+      .catch((err) => {
+        process.stderr.write(`Could not move Preston's home: ${errorMessage(err)}\n`);
+      })
+      .finally(() => process.exit(0));
+  };
+  const recoverMove = (request: MoveRequest) => {
+    undoMove(
+      { from: paths.root, to: resolve(request.to) },
+      systemMoveDeps(paths.root, () => {}, { execTimeoutMs: 15_000 }),
+      { pointed: false },
+    );
+  };
   try {
     daemon = await startDaemon({
-      home: resolveHome(env),
+      home: paths.root,
       adapters,
       onShutdownRequest: exit,
       notifyHost: createHostNotifier(),
+      homeMove: {
+        move: moveHome,
+        recover: recoverMove,
+        ...(scenarioPath && Number.isFinite(Number(env[MOVE_SETTLE_ENV] ?? "x"))
+          ? { settleMs: Number(env[MOVE_SETTLE_ENV]) }
+          : {}),
+      },
       // Not in tests, which run a fake agent and must never touch npm.
       ...(scenarioPath ? {} : { selfUpdate: { restart } }),
     });
@@ -163,6 +242,7 @@ function daemonMethods(
       pid: process.pid,
       version: PRESTON_VERSION,
       home: runtime.paths.root,
+      features: DAEMON_FEATURES,
     }),
     shutdown: () => {
       setImmediate(shutdown);
@@ -207,6 +287,24 @@ function daemonMethods(
       );
       return { handedToCoordinator: runtime.setup.continue({ justChoseAgents }) };
     },
+    // Moving Preston's home to another folder (feature `home.move`): at a quiet moment the
+    // daemon stops, copies and checks everything, and starts again there.
+    "home.move": (params) => {
+      const { to, backup } = parse(
+        z.object({
+          to: z.string().min(1).max(1000),
+          backup: z.string().min(1).max(1000).optional(),
+        }),
+        params,
+      );
+      try {
+        return { move: runtime.mover.request(to, backup) };
+      } catch (err) {
+        if (err instanceof MoveError) throw new RpcCallError(RPC_ERRORS.invalidParams, err.message);
+        throw err;
+      }
+    },
+    "home.status": () => homeStatus(runtime.paths),
     "mcp.describe": (params) => {
       const { token } = parse(tokenCall, params);
       return guard(() => runtime.tools.describe(token));

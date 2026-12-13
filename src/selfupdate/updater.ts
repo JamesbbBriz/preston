@@ -51,6 +51,11 @@ export class SelfUpdater {
     this.timer = undefined;
   }
 
+  /** Whether an update check or install is running right now. */
+  isChecking(): boolean {
+    return this.checking;
+  }
+
   /** One look at npm, and an update when there is one and it is safe. Never throws. */
   async check(): Promise<void> {
     if (this.checking || this.stopped) return;

@@ -38,10 +38,24 @@ async function main(argv: string[]): Promise<number | undefined> {
     }
     case "stop":
       return runStop(paths);
+    case "home": {
+      await useStoredLanguage(paths);
+      const { runHomeCommand } = await import("./homemove/cli.js");
+      return runHomeCommand(invocation, {
+        paths,
+        cliPath: fileURLToPath(import.meta.url),
+        print: (text) => process.stdout.write(`${text}\n`),
+        printError: (text) => process.stderr.write(`${text}\n`),
+      });
+    }
     case "daemon": {
       const { runDaemonProcess } = await import("./daemon/daemon.js");
       await runDaemonProcess();
       return undefined;
+    }
+    case "home-move-worker": {
+      const { runMoveWorker } = await import("./homemove/process.js");
+      return runMoveWorker(invocation.job);
     }
     case "version": {
       // Hidden, for diagnostics and the packaging smoke test.
