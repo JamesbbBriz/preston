@@ -3,13 +3,14 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
+import { AgentAdvisorError, applyAgentAutoPilot, inspectAgents } from "../agents/advisor.js";
 import type { AgentUpdater } from "../agents/updater.js";
 import type { ChatChannels } from "../channels/chat.js";
 import type { ChannelHub } from "../channels/hub.js";
 import { CHAT_CHANNEL_KINDS, type ChatChannelKind } from "../channels/registry.js";
 import { maskSecret } from "../channels/shared/secrets.js";
 import { TERMINAL_CONVERSATION } from "../channels/terminal.js";
-import type { ConfigManager } from "../config/config.js";
+import { ConfigError, type ConfigManager } from "../config/config.js";
 import type { Coordinator } from "../coordinator/coordinator.js";
 import { errorMessage } from "../log.js";
 import type { Pairings } from "../setup/pairing.js";
@@ -278,6 +279,48 @@ export function registerSetupTools(registry: ToolRegistry, deps: SetupToolDeps):
         balanceByQuota: current.agents.balanceByQuota,
         autoUpdate: current.agents.autoUpdate,
       };
+    },
+  });
+
+  const advisorDeps = () => ({
+    adapters: deps.adapters,
+    config: deps.config,
+    models: deps.models,
+    updater: deps.updater,
+  });
+
+  registry.add({
+    name: "agents_advise",
+    description:
+      "Inspect every coding agent CLI on this computer without spending tokens: installed versions, sign-in state, live remaining quota (including disabled agents), offered models, CLI update state, and concrete recommendations for quota balancing, Coordinator selection (never Antigravity per ADR 0003), and model/effort settings. Read-only; use agents_autopilot or config_update to apply changes when the user agrees.",
+    roles,
+    input: z.strictObject({}),
+    handler: async () => inspectAgents(advisorDeps()),
+  });
+
+  registry.add({
+    name: "agents_autopilot",
+    description:
+      "One-shot multi-agent setup and optimization. Enables all healthy signed-in coding agents ordered by remaining quota, enables quota balancing when two or more are ready, turns on idle CLI auto-updates, and sets coordinator.agent to the highest-headroom Coordinator-capable agent (Claude Code or Codex, never Antigravity). Mode 'balanced_defaults' clears explicit model/effort overrides so each CLI uses its own defaults; mode 'recommended' also applies the advisor's probed Coordinator and per-agent Worker model/effort settings. Only call this when the user asks.",
+    roles,
+    input: z.strictObject({
+      mode: z
+        .enum(["balanced_defaults", "recommended"])
+        .default("balanced_defaults")
+        .describe(
+          "balanced_defaults: use each CLI's native defaults; recommended: apply probed Coordinator and per-agent Worker model/effort settings",
+        ),
+    }),
+    handler: async ({ mode }) => {
+      requireOwnerTurn();
+      try {
+        return await applyAgentAutoPilot(advisorDeps(), mode);
+      } catch (err) {
+        if (err instanceof AgentAdvisorError || err instanceof ConfigError) {
+          throw new ToolError(err.message);
+        }
+        throw err;
+      }
     },
   });
 }
