@@ -97,6 +97,9 @@ class AgyRun implements RunHandle {
   private spawnError: Error | undefined;
   private stderr = "";
   private currentSegment = "";
+  private currentMessageId: string | undefined;
+  private currentThoughtId: string | undefined;
+  private segmentSeq = 0;
   private lastMessageText = "";
   private thinkingActive = false;
   private readonly seenToolStarts = new Set<string>();
@@ -325,10 +328,17 @@ class AgyRun implements RunHandle {
   private flushMessageSegment(): void {
     if (!this.currentSegment) return;
     const text = this.currentSegment;
+    const messageId = this.currentMessageId;
     this.currentSegment = "";
+    this.currentMessageId = undefined;
     if (text.trim()) {
       this.lastMessageText = text;
-      this.events.push({ type: "message", at: this.at(), text });
+      this.events.push({
+        type: "message",
+        at: this.at(),
+        text,
+        ...(this.input.streamText && messageId ? { messageId } : {}),
+      });
     }
   }
 
@@ -342,13 +352,26 @@ class AgyRun implements RunHandle {
     switch (update.sessionUpdate) {
       case "agent_message_chunk": {
         this.thinkingActive = false;
+        this.currentThoughtId = undefined;
         const text = update.content?.type === "text" ? update.content.text : undefined;
-        if (text) this.currentSegment += text;
+        if (text) {
+          this.currentMessageId ??= `agy-msg-${++this.segmentSeq}`;
+          this.currentSegment += text;
+          if (this.input.streamText) {
+            this.events.push({
+              type: "text_delta",
+              at: this.at(),
+              messageId: this.currentMessageId,
+              text,
+            });
+          }
+        }
         return;
       }
       case "agent_thought_chunk": {
         if (!this.thinkingActive) {
           this.thinkingActive = true;
+          this.currentThoughtId = `agy-thought-${++this.segmentSeq}`;
           this.events.push({
             type: "activity",
             at: this.at(),
@@ -356,12 +379,24 @@ class AgyRun implements RunHandle {
             toolRunning: toolRunning(),
           });
         }
+        const thought = update.content?.type === "text" ? update.content.text : undefined;
+        if (this.input.streamText && thought && this.currentThoughtId) {
+          this.events.push({
+            type: "text_delta",
+            at: this.at(),
+            messageId: this.currentThoughtId,
+            text: thought,
+            thinking: true,
+          });
+        }
         return;
       }
       case "tool_call":
       case "tool_call_update": {
         this.thinkingActive = false;
+        this.currentThoughtId = undefined;
         const id = update.toolCallId ?? `${update.name ?? "tool"}`;
+        const callId = update.toolCallId;
         const status = update.status ?? "in_progress";
         const kind = update.name || "tool_call";
         const summary = describeToolUpdate(update);
@@ -374,6 +409,7 @@ class AgyRun implements RunHandle {
               at: this.at(),
               kind: `${kind}_${status}`,
               ...(summary ? { summary } : {}),
+              ...(callId ? { callId } : {}),
               toolRunning: toolRunning(),
             });
           }
@@ -387,6 +423,7 @@ class AgyRun implements RunHandle {
               at: this.at(),
               kind,
               ...(summary ? { summary } : {}),
+              ...(callId ? { callId } : {}),
               toolRunning: true,
             });
           }

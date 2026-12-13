@@ -76,6 +76,11 @@ export interface StartRunInput {
   access: AgentAccess;
   /** Where the adapter writes the raw transcript/log for this invocation. */
   transcriptPath?: string;
+  /**
+   * Emit `text_delta` events for top-level assistant text (and thinking) where the agent supports it.
+   * Only callers displaying live text ask for this; background runs omit it to keep transcripts compact.
+   */
+  streamText?: boolean;
 }
 
 export type WorkerEvent =
@@ -85,10 +90,38 @@ export type WorkerEvent =
       at: string;
       kind: string;
       summary?: string;
+      /**
+       * The agent's own id for one tool call, where it has one: a tool's start and its end carry
+       * the same id, so a consumer can pair them even when two calls look alike.
+       */
+      callId?: string;
       /** True while a tool or shell command is still executing (long silence is then plausible). */
       toolRunning: boolean;
     }
-  | { type: "message"; at: string; text: string }
+  | {
+      type: "message";
+      at: string;
+      text: string;
+      /**
+       * Set when the run streamed this message's pieces: the `messageId` those `text_delta`
+       * events carried, so a consumer settles exactly the pieces this message completes.
+       */
+      messageId?: string;
+    }
+  /**
+   * A piece of top-level assistant text as it is written, only when the run was started with
+   * `streamText`. The whole `message` event still follows, so consumers reconcile by `messageId`.
+   * Never a turn end.
+   */
+  | {
+      type: "text_delta";
+      at: string;
+      /** Identifies the assistant message (or text block) the piece belongs to; a new id starts a new segment. */
+      messageId: string;
+      text: string;
+      /** True for the model's reasoning (thinking) rather than its answer text. */
+      thinking?: boolean;
+    }
   | {
       type: "quota_blocked";
       at: string;

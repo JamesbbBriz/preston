@@ -621,6 +621,7 @@ describe("startRun over ACP", () => {
       at: NOW.toISOString(),
       kind: "call_mcp_tool",
       summary: "preston.report_result",
+      callId: "tc-1",
       toolRunning: true,
     });
     expect(events).toContainEqual({
@@ -628,6 +629,7 @@ describe("startRun over ACP", () => {
       at: NOW.toISOString(),
       kind: "call_mcp_tool_completed",
       summary: "preston.report_result",
+      callId: "tc-1",
       toolRunning: false,
     });
     expect(events).toContainEqual({

@@ -71,7 +71,10 @@ export interface CoordinatorDeps {
   contextBlocks?(): string[];
 }
 
-type TurnEnd = Exclude<WorkerEvent, { type: "activity" | "message" | "exited" | "started" }>;
+type TurnEnd = Exclude<
+  WorkerEvent,
+  { type: "activity" | "message" | "text_delta" | "exited" | "started" }
+>;
 
 /**
  * Preston's reasoning step: one persistent agent Session, resumed with a new input per
@@ -281,7 +284,11 @@ export class Coordinator {
         if (event.type === "started") {
           sessionStarted = true;
           store.recordSession(agent, event.sessionId, "coordinator", this.deps.workdir);
-        } else if (event.type === "activity" || event.type === "message") {
+        } else if (
+          event.type === "activity" ||
+          event.type === "message" ||
+          event.type === "text_delta"
+        ) {
           quota.progress(COORDINATOR_OWNER);
         } else if (event.type !== "exited") {
           end ??= event;

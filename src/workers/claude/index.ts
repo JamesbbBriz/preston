@@ -186,7 +186,7 @@ interface RunContext {
 function startClaudeRun(input: StartRunInput, ctx: RunContext): RunHandle {
   const queue = new EventQueue<WorkerEvent>();
   const at = () => ctx.now().toISOString();
-  const mapper = new ClaudeStreamMapper(ctx.now);
+  const mapper = new ClaudeStreamMapper(ctx.now, { streamText: input.streamText === true });
 
   let resolveSession!: (id: string) => void;
   let rejectSession!: (error: Error) => void;
@@ -265,6 +265,9 @@ function startClaudeRun(input: StartRunInput, ctx: RunContext): RunHandle {
   args.push(...(input.resumeSessionId ? ["--resume", sessionId] : ["--session-id", sessionId]));
   if (input.model) args.push("--model", input.model);
   if (input.effort) args.push("--effort", input.effort);
+  // Partial messages make every token a transcript line, so only runs that show text as it is
+  // written ask for them; readUsage and background runs keep the plain stream.
+  if (input.streamText) args.push("--include-partial-messages");
   try {
     // Text and MCP launch details go through private temp files: system prompts may span lines,
     // which a Windows .cmd shim cannot carry, and the MCP token stays out of the process list.

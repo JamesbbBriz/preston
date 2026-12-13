@@ -58,6 +58,19 @@ export interface TokenUsageBreakdown {
   outputTokens?: number;
 }
 
+/**
+ * `item/agentMessage/delta`, `item/reasoning/summaryTextDelta` and `item/reasoning/textDelta`
+ * share this shape; the reasoning ones add which part of the item the piece belongs to.
+ */
+export interface ItemDeltaNotification {
+  itemId?: string;
+  delta?: string;
+  /** `item/reasoning/summaryTextDelta`: which summary part. */
+  summaryIndex?: number;
+  /** `item/reasoning/textDelta`: which raw reasoning part. */
+  contentIndex?: number;
+}
+
 export interface Model {
   id: string;
   model?: string;

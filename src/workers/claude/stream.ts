@@ -38,8 +38,22 @@ export class ClaudeStreamMapper {
   private resultTerminal: TerminalDraft | undefined;
   private interrupted = false;
   private lastRetry: string | undefined;
+  /** The Messages API id of the top-level assistant message being streamed, from `message_start`. */
+  private streamingMessageId: string | undefined;
+  /**
+   * The text block whose pieces were streamed last, as its `text_delta` messageId, and the message
+   * it is part of. Claude Code sends each block's `assistant` line right after the block's pieces,
+   * so that line's whole text carries this id.
+   */
+  private streamedText: { messageId: string; apiMessageId: string | undefined } | undefined;
+  private readonly streamText: boolean;
 
-  constructor(private readonly now: () => Date) {}
+  constructor(
+    private readonly now: () => Date,
+    opts: { streamText?: boolean } = {},
+  ) {
+    this.streamText = opts.streamText === true;
+  }
 
   get knownSessionId(): string | undefined {
     return this.sessionId;
@@ -88,11 +102,13 @@ export class ClaudeStreamMapper {
       case "tool_progress": {
         const name = str(m.tool_name) ?? "tool";
         const elapsed = num(m.elapsed_time_seconds);
+        const id = str(m.tool_use_id);
         events.push({
           type: "activity",
           at: this.at(),
           kind: "tool_progress",
           summary: elapsed === undefined ? `${name} running` : `${name} running (${elapsed}s)`,
+          ...(id ? { callId: id } : {}),
           toolRunning: true,
         });
         break;
@@ -110,6 +126,11 @@ export class ClaudeStreamMapper {
         break;
       case "result":
         this.onResult(m);
+        break;
+      case "stream_event":
+        // Only sent with --include-partial-messages. Without streamText nobody asked for them, so a
+        // stray one (a CLI that streams by default, say) is dropped rather than surfacing as text.
+        if (this.streamText) events.push(...this.onStreamEvent(m));
         break;
       default:
         break;
@@ -147,13 +168,77 @@ export class ClaudeStreamMapper {
         at: this.at(),
         kind: "tool_use",
         summary: summariseToolUse(name, block.input),
+        ...(id ? { callId: id } : {}),
         toolRunning: true,
       });
     }
     if (text && m.parent_tool_use_id == null) {
-      events.unshift({ type: "message", at: this.at(), text });
+      const streamed = this.streamedText;
+      const ofStream = streamed !== undefined && streamed.apiMessageId === str(message.id);
+      if (ofStream) this.streamedText = undefined;
+      events.unshift({
+        type: "message",
+        at: this.at(),
+        text,
+        ...(ofStream ? { messageId: streamed.messageId } : {}),
+      });
     }
     return events;
+  }
+
+  /**
+   * Maps one partial-message line. `event` is a raw Messages API stream event; only text and
+   * thinking pieces of top-level messages matter here: subagent text is not the agent's own answer
+   * (the whole `message` event drops it too), and tool input, signatures and stop events carry
+   * nothing to show while the text is being written.
+   */
+  private onStreamEvent(m: Json): WorkerEvent[] {
+    if (m.parent_tool_use_id != null) return [];
+    const event = isObject(m.event) ? m.event : undefined;
+    if (!event) return [];
+    if (event.type === "message_start") {
+      const message = isObject(event.message) ? event.message : {};
+      this.streamingMessageId = str(message.id);
+      return [];
+    }
+    if (event.type === "message_stop") return this.onAbandoned(m);
+    if (event.type !== "content_block_delta") return [];
+    const delta = isObject(event.delta) ? event.delta : {};
+    // Each content block is its own segment: a thinking block and the answer after it, or the text
+    // on either side of a tool call, must not run together.
+    const messageId = `${this.streamingMessageId ?? "message"}:${num(event.index) ?? 0}`;
+    if (delta.type === "text_delta") {
+      const text = str(delta.text);
+      if (!text) return [];
+      this.streamedText = { messageId, apiMessageId: this.streamingMessageId };
+      return [{ type: "text_delta", at: this.at(), messageId, text }];
+    }
+    if (delta.type === "thinking_delta") {
+      const text = str(delta.thinking);
+      return text ? [{ type: "text_delta", at: this.at(), messageId, text, thinking: true }] : [];
+    }
+    return [];
+  }
+
+  /**
+   * Claude Code cut a response short to retry it: the `message_stop` it closes the response with
+   * names the blocks given up (`abandoned_blocks`). Their pieces will never get a whole message,
+   * so a consumer is told which: "<message id>:<first block given up>".
+   */
+  private onAbandoned(m: Json): WorkerEvent[] {
+    const abandoned = isObject(m.abandoned_blocks) ? m.abandoned_blocks : undefined;
+    const apiMessageId = str(abandoned?.api_message_id);
+    const from = num(abandoned?.from_block_index);
+    if (!apiMessageId || from === undefined) return [];
+    return [
+      {
+        type: "activity",
+        at: this.at(),
+        kind: "response_abandoned",
+        summary: `${apiMessageId}:${from}`,
+        toolRunning: this.openTools.size > 0,
+      },
+    ];
   }
 
   private onUser(m: Json): WorkerEvent[] {
@@ -170,6 +255,7 @@ export class ClaudeStreamMapper {
         at: this.at(),
         kind: "tool_result",
         summary: `${name} ${block.is_error === true ? "failed" : "finished"}`,
+        ...(id ? { callId: id } : {}),
         toolRunning: this.openTools.size > 0,
       });
     }

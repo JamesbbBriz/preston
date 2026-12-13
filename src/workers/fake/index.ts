@@ -65,8 +65,20 @@ export interface FakeTurn {
   /** Free-form state persisted with the Session. */
   state: Record<string, unknown>;
   signal: AbortSignal;
-  message(text: string): void;
-  activity(kind: string, toolRunning?: boolean): void;
+  /** A whole assistant message; `messageId` names the `textDelta` pieces it completes, as real adapters do. */
+  message(text: string, messageId?: string): void;
+  activity(kind: string, toolRunning?: boolean, summary?: string, callId?: string): void;
+  /**
+   * A piece of assistant text as it is written. Pushed whether or not the run asked for
+   * `streamText`, so tests can script it; pair it with `message` for the whole text, as real
+   * adapters do.
+   */
+  textDelta(text: string, messageId?: string, thinking?: boolean): void;
+  /**
+   * Calls one of Preston's tools, reported like a real agent's tool use: an activity
+   * `tool:<name>` before the call and a `tool_result` ("<name> finished|failed") after it, still
+   * reporting a tool running while another call of the turn is.
+   */
   callTool(name: string, args?: Record<string, unknown>): Promise<string>;
   listTools(): Promise<string[]>;
   /** Persists `state` now (it is also saved when the turn ends). */
@@ -286,6 +298,8 @@ function startTurn(
     const end = (ending: Ending): never => {
       throw new TurnEnding(ending);
     };
+    let openTools = 0;
+    let toolCalls = 0;
     const turn: FakeTurn = {
       role,
       input,
@@ -294,24 +308,64 @@ function startTurn(
       turn: session.turns,
       state: session.state,
       signal: abort.signal,
-      message: (text) => queue.push({ type: "message", at: at(), text }),
-      activity: (kind, toolRunning = false) =>
-        queue.push({ type: "activity", at: at(), kind, toolRunning }),
+      message: (text, messageId) =>
+        queue.push({
+          type: "message",
+          at: at(),
+          text,
+          ...(messageId !== undefined ? { messageId } : {}),
+        }),
+      activity: (kind, toolRunning = false, summary, callId) =>
+        queue.push({
+          type: "activity",
+          at: at(),
+          kind,
+          ...(summary !== undefined ? { summary } : {}),
+          ...(callId !== undefined ? { callId } : {}),
+          toolRunning,
+        }),
+      textDelta: (text, messageId = "m1", thinking = false) =>
+        queue.push({
+          type: "text_delta",
+          at: at(),
+          messageId,
+          text,
+          ...(thinking ? { thinking: true } : {}),
+        }),
       async callTool(name, args = {}) {
-        queue.push({ type: "activity", at: at(), kind: `tool:${name}`, toolRunning: true });
-        if (toolsVia === "stdio") {
-          const result = (await (await connect()).callTool({ name, arguments: args })) as {
-            content: { type: string; text?: string }[];
-            isError?: boolean;
-          };
-          const text = result.content.map((c) => c.text ?? "").join("");
-          if (result.isError) throw new FakeToolError(text);
-          return text;
+        openTools++;
+        // Like a real agent's tool-use id: the start and the result carry the same one.
+        const callId = `fake-call-${++toolCalls}`;
+        queue.push({ type: "activity", at: at(), kind: `tool:${name}`, callId, toolRunning: true });
+        let failed = true;
+        try {
+          if (toolsVia === "stdio") {
+            const result = (await (await connect()).callTool({ name, arguments: args })) as {
+              content: { type: string; text?: string }[];
+              isError?: boolean;
+            };
+            const text = result.content.map((c) => c.text ?? "").join("");
+            if (result.isError) throw new FakeToolError(text);
+            failed = false;
+            return text;
+          }
+          if (!token) throw new FakeToolError("No Preston token was provided for this turn");
+          const result = await options.tools.call(token, name, args);
+          if (result.isError) throw new FakeToolError(result.text);
+          failed = false;
+          return result.text;
+        } finally {
+          openTools--;
+          queue.push({
+            type: "activity",
+            at: at(),
+            kind: "tool_result",
+            summary: `${name} ${failed ? "failed" : "finished"}`,
+            callId,
+            // Like the real adapters, which count their open tool calls.
+            toolRunning: openTools > 0,
+          });
         }
-        if (!token) throw new FakeToolError("No Preston token was provided for this turn");
-        const result = await options.tools.call(token, name, args);
-        if (result.isError) throw new FakeToolError(result.text);
-        return result.text;
       },
       async listTools() {
         if (toolsVia === "stdio")

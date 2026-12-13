@@ -11,6 +11,7 @@ import {
 } from "./process.js";
 import type {
   GetAccountRateLimitsResponse,
+  ItemDeltaNotification,
   RateLimitSnapshot,
   ThreadItem,
   TokenUsageBreakdown,
@@ -129,6 +130,8 @@ class CodexRun implements RunHandle {
     | Required<Pick<TokenUsage, "inputTokens" | "outputTokens" | "cachedInputTokens">>
     | undefined;
   private readonly runningTools = new Set<string>();
+  /** Per reasoning item: which part its last streamed piece belonged to, and whether summaries came. */
+  private readonly reasoningParts = new Map<string, { part: string; summary: boolean }>();
   private readonly snapshots = new Map<string, RateLimitSnapshot>();
   private readonly early: IncomingNotification[] = [];
   private readonly session: Promise<string>;
@@ -385,13 +388,16 @@ class CodexRun implements RunHandle {
       case "item/started": {
         const item = p.item as ThreadItem | undefined;
         if (!item || item.type === "userMessage") return;
-        if (TOOL_ITEMS.has(item.type)) this.runningTools.add(item.id);
+        const tool = TOOL_ITEMS.has(item.type);
+        if (tool) this.runningTools.add(item.id);
         const summary = describeItem(item);
         this.events.push({
           type: "activity",
           at: this.at(),
           kind: item.type,
           ...(summary ? { summary } : {}),
+          // The item's id pairs a tool's start with its end: its description can change between them.
+          ...(tool && item.id ? { callId: item.id } : {}),
           toolRunning: toolRunning(),
         });
         return;
@@ -400,10 +406,17 @@ class CodexRun implements RunHandle {
         const item = p.item as ThreadItem | undefined;
         if (!item || item.type === "userMessage") return;
         this.runningTools.delete(item.id);
+        this.reasoningParts.delete(item.id);
         if (item.type === "agentMessage") {
           if (item.text) {
             this.lastAgentText = item.text;
-            this.events.push({ type: "message", at: this.at(), text: item.text });
+            this.events.push({
+              type: "message",
+              at: this.at(),
+              text: item.text,
+              // The id its pieces carried, so a consumer settles exactly those.
+              ...(this.input.streamText && item.id ? { messageId: item.id } : {}),
+            });
           }
           return;
         }
@@ -413,6 +426,7 @@ class CodexRun implements RunHandle {
           at: this.at(),
           kind: `${item.type}_completed`,
           ...(summary ? { summary } : {}),
+          ...(TOOL_ITEMS.has(item.type) && item.id ? { callId: item.id } : {}),
           toolRunning: toolRunning(),
         });
         return;
@@ -446,9 +460,51 @@ class CodexRun implements RunHandle {
       case "turn/completed":
         void this.finishTurn(p.turn as Turn);
         return;
+      case "item/agentMessage/delta":
+        this.pushDelta(p as ItemDeltaNotification, false);
+        return;
+      case "item/reasoning/summaryTextDelta":
+      case "item/reasoning/textDelta":
+        this.pushReasoning(
+          p as ItemDeltaNotification,
+          method === "item/reasoning/summaryTextDelta",
+        );
+        return;
       default:
         return; // Unknown or uninteresting notifications are ignored.
     }
+  }
+
+  /**
+   * Text as it is written, only for runs that asked for it. The whole `message` still follows on
+   * item/completed, so the item id lets a consumer replace the pieces with it; reasoning gets its
+   * own id so it never merges into the answer text of the same item.
+   */
+  private pushDelta(p: ItemDeltaNotification, thinking: boolean, text = p.delta): void {
+    if (!this.input.streamText || !p.itemId || !text) return;
+    this.events.push({
+      type: "text_delta",
+      at: this.at(),
+      messageId: thinking ? `${p.itemId}:reasoning` : p.itemId,
+      text,
+      ...(thinking ? { thinking: true } : {}),
+    });
+  }
+
+  /**
+   * Reasoning comes as summary parts (each starting with its own heading, with no break before
+   * it) and, for some models, as raw reasoning text. A new part is set off with a blank line, as
+   * Codex's own view does. Once an item has a summary its raw text is no longer passed on: the
+   * two are separate accounts of the same thinking and their pieces would interleave.
+   */
+  private pushReasoning(p: ItemDeltaNotification, summary: boolean): void {
+    if (!this.input.streamText || !p.itemId || !p.delta) return;
+    const seen = this.reasoningParts.get(p.itemId);
+    if (!summary && seen?.summary) return;
+    const part = summary ? `summary:${p.summaryIndex ?? 0}` : `raw:${p.contentIndex ?? 0}`;
+    this.reasoningParts.set(p.itemId, { part, summary: summary || seen?.summary === true });
+    const text = seen && seen.part !== part ? `\n\n${p.delta}` : p.delta;
+    this.pushDelta(p, true, text);
   }
 
   private async finishTurn(turn: Turn): Promise<void> {
