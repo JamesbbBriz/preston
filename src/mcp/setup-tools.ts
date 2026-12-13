@@ -10,7 +10,8 @@ import { CHAT_CHANNEL_KINDS, type ChatChannelKind } from "../channels/registry.j
 import { maskSecret } from "../channels/shared/secrets.js";
 import { TERMINAL_CONVERSATION } from "../channels/terminal.js";
 import type { ConfigManager } from "../config/config.js";
-import type { Coordinator } from "../coordinator/coordinator.js";
+import { coordinatorSettings } from "../config/schema.js";
+import { type Coordinator, resolveCoordinatorAgent } from "../coordinator/coordinator.js";
 import { errorMessage } from "../log.js";
 import type { Pairings } from "../setup/pairing.js";
 import type { ModelCatalog } from "../workers/models.js";
@@ -268,12 +269,26 @@ export function registerSetupTools(registry: ToolRegistry, deps: SetupToolDeps):
           };
         }),
       );
+      const primary = resolveCoordinatorAgent(current, deps.adapters);
+      const effective = primary
+        ? coordinatorSettings(current.coordinator, primary, primary)
+        : { model: current.coordinator.model, effort: current.coordinator.effort };
+      const perAgent: Partial<
+        Record<"claude" | "codex", { model?: string | undefined; effort?: string | undefined }>
+      > = {};
+      if (current.coordinator.claude?.model || current.coordinator.claude?.effort) {
+        perAgent.claude = current.coordinator.claude;
+      }
+      if (current.coordinator.codex?.model || current.coordinator.codex?.effort) {
+        perAgent.codex = current.coordinator.codex;
+      }
       return {
         agents,
         coordinator: {
           agent: current.coordinator.agent ?? null,
-          model: current.coordinator.model ?? "default",
-          effort: current.coordinator.effort ?? "default",
+          model: effective.model ?? "default",
+          effort: effective.effort ?? "default",
+          ...(Object.keys(perAgent).length > 0 ? { perAgent } : {}),
         },
         balanceByQuota: current.agents.balanceByQuota,
         autoUpdate: current.agents.autoUpdate,

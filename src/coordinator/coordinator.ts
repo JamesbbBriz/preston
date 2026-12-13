@@ -4,7 +4,12 @@ import type { Outbox } from "../channels/outbox.js";
 import type { ChannelKind } from "../channels/types.js";
 import { type Clock, isoNow, type Timer } from "../clock.js";
 import type { ConfigManager } from "../config/config.js";
-import { type Config, type CoordinatorAgent, canCoordinate } from "../config/schema.js";
+import {
+  type Config,
+  type CoordinatorAgent,
+  canCoordinate,
+  coordinatorSettings,
+} from "../config/schema.js";
 import type { GoalEvent } from "../goals/engine.js";
 import { signInHow } from "../goals/messages.js";
 import type { GoalStore } from "../goals/store.js";
@@ -186,10 +191,11 @@ export class Coordinator {
     if (input.kind === "worker_question" && question?.state !== "pending_coordinator") return;
 
     const replyTo = replyTarget(input);
-    const settings = config.get().coordinator;
+    const currentConfig = config.get();
+    const settings = currentConfig.coordinator;
     const settingsVersion = config.version();
-    const primary = settings.agent;
-    if (!primary || !this.deps.adapters.get(primary)) {
+    const primary = resolveCoordinatorAgent(currentConfig, this.deps.adapters);
+    if (!primary) {
       this.answer(
         input,
         replyTo,
@@ -228,8 +234,12 @@ export class Coordinator {
       },
       question,
     );
-    // The configured model belongs to the primary agent; another agent uses its own defaults.
-    const resolved = await this.deps.models.coordinator(agent, agent === primary ? settings : {});
+    // Each agent uses its own coordinator override first; top-level settings apply only to the
+    // primary agent so quota failover does not send one provider's model name to another.
+    const resolved = await this.deps.models.coordinator(
+      agent,
+      coordinatorSettings(settings, agent, primary),
+    );
     const { model, effort } = resolved;
     mkdirSync(this.deps.workdir, { recursive: true });
     if (input.kind === "message" && input.inboundId !== undefined) {
@@ -309,9 +319,8 @@ export class Coordinator {
     if (
       end?.type === "failed" &&
       !afterFallback &&
-      agent === primary &&
       isModelFailure(end.error) &&
-      (await this.fallBackToGoodSettings(agent, settings, end.error))
+      (await this.fallBackToGoodSettings(agent, primary, settings, end.error))
     ) {
       // Same input again, now with the settings that worked.
       return this.invoke(input, probe, true);
@@ -398,37 +407,63 @@ export class Coordinator {
    * and say whether the same input should be tried again.
    */
   private async fallBackToGoodSettings(
-    agent: AgentKind,
+    agent: CoordinatorAgent,
+    primary: CoordinatorAgent,
     failed: Config["coordinator"],
     error: string,
   ): Promise<boolean> {
     const { config, log } = this.deps;
-    if (!failed.model && !failed.effort) return false;
-    const goodVersion = one<{ config_version: number }>(
-      this.deps.db,
-      "SELECT config_version FROM coordinator_good WHERE id = 1",
-    )?.config_version;
-    const good = goodVersion ? config.at(goodVersion)?.coordinator : undefined;
-    const sameAsFailed = good && sameCoordinator(good, failed);
-    const target =
-      good && !sameAsFailed && good.agent && this.deps.adapters.get(good.agent)
-        ? good
-        : { agent: failed.agent };
+    const failedSettings = coordinatorSettings(failed, agent, primary);
+    if (!failedSettings.model && !failedSettings.effort) return false;
     const version = config.version();
+    let target: Config["coordinator"];
+    let restoredGood = false;
+    let goodVersion: number | undefined;
+    let now = "its default model";
+
+    if (agent === primary) {
+      goodVersion = one<{ config_version: number }>(
+        this.deps.db,
+        "SELECT config_version FROM coordinator_good WHERE id = 1",
+      )?.config_version;
+      const good = goodVersion ? config.at(goodVersion)?.coordinator : undefined;
+      const goodPrimary = good
+        ? resolveCoordinatorAgent(
+            { coordinator: good, agents: config.get().agents },
+            this.deps.adapters,
+          )
+        : undefined;
+      const goodSettings =
+        good && goodPrimary ? coordinatorSettings(good, goodPrimary, goodPrimary) : undefined;
+      const sameAsFailed =
+        goodPrimary === agent &&
+        goodSettings !== undefined &&
+        goodSettings.model === failedSettings.model &&
+        goodSettings.effort === failedSettings.effort;
+      if (good && goodPrimary && goodSettings && !sameAsFailed) {
+        target = good;
+        restoredGood = true;
+        now = [
+          goodSettings.model ?? "its default model",
+          goodSettings.effort && `${goodSettings.effort} effort`,
+        ]
+          .filter(Boolean)
+          .join(", ");
+      } else {
+        target = clearCoordinatorSettings(failed, agent, true);
+      }
+    } else {
+      target = clearCoordinatorSettings(failed, agent, false);
+    }
+
     config.transform(
       (c) => ({ ...c, coordinator: target }),
-      `the Coordinator's model did not work, so I went back to ${good && target === good ? "the settings that worked" : "the defaults"}`,
+      `the Coordinator's model did not work, so I went back to ${restoredGood ? "the settings that worked" : "the defaults"}`,
     );
     log.warn("coordinator model failed; reverted", { error, version, goodVersion });
-    const was = [failed.model, failed.effort && `${failed.effort} effort`]
+    const was = [failedSettings.model, failedSettings.effort && `${failedSettings.effort} effort`]
       .filter(Boolean)
       .join(", ");
-    const now =
-      target === good
-        ? [good.model ?? "its default model", good.effort && `${good.effort} effort`]
-            .filter(Boolean)
-            .join(", ")
-        : "its default model";
     this.deps.outbox.broadcast({
       kind: "notice",
       text: `I couldn't think with ${was}: ${agentLabel(agent)} says it isn't available on your account. I've gone back to ${now}, so nothing is lost. Tell me if you'd like to try a different model.`,
@@ -594,6 +629,34 @@ export function isModelFailure(error: string): boolean {
   return MODEL_FAILURE.some((pattern) => pattern.test(error));
 }
 
-function sameCoordinator(a: Config["coordinator"], b: Config["coordinator"]): boolean {
-  return a.agent === b.agent && a.model === b.model && a.effort === b.effort;
+/**
+ * The primary agent that does Preston's own thinking: the configured `coordinator.agent`, or else
+ * the first enabled Coordinator-capable agent with an adapter (skipping Worker-only agents such
+ * as Antigravity, ADR 0003).
+ */
+export function resolveCoordinatorAgent(
+  config: Pick<Config, "coordinator" | "agents">,
+  adapters: Pick<Adapters, "get">,
+): CoordinatorAgent | undefined {
+  const primary =
+    config.coordinator.agent ??
+    config.agents.enabled.find((a) => canCoordinate(a) && adapters.get(a));
+  if (!primary || !canCoordinate(primary) || !adapters.get(primary)) return undefined;
+  return primary;
+}
+
+function clearCoordinatorSettings(
+  coordinator: Config["coordinator"],
+  agent: CoordinatorAgent,
+  clearTopLevel: boolean,
+): Config["coordinator"] {
+  const next: Config["coordinator"] = {};
+  if (coordinator.agent !== undefined) next.agent = coordinator.agent;
+  if (!clearTopLevel) {
+    if (coordinator.model !== undefined) next.model = coordinator.model;
+    if (coordinator.effort !== undefined) next.effort = coordinator.effort;
+  }
+  if (agent !== "claude" && coordinator.claude !== undefined) next.claude = coordinator.claude;
+  if (agent !== "codex" && coordinator.codex !== undefined) next.codex = coordinator.codex;
+  return next;
 }

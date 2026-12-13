@@ -52,6 +52,9 @@ export const configSchema = z.strictObject({
     .strictObject({
       agent: coordinatorAgentSchema.optional(),
       ...modelSettings,
+      /** Settings for the Coordinator on one agent; they win over the two above for that agent. */
+      claude: z.strictObject(modelSettings).optional(),
+      codex: z.strictObject(modelSettings).optional(),
     })
     .prefault({}),
   workers: z
@@ -219,6 +222,24 @@ export const configSchema = z.strictObject({
 });
 
 export type Config = z.infer<typeof configSchema>;
+
+/**
+ * The model and effort for the Coordinator on `agent`: that agent's own setting, else the
+ * top-level `coordinator.model`/`effort` when `agent` is the primary Coordinator (or `primary`
+ * is omitted), else unset so a failover agent uses its own defaults instead of the primary's.
+ */
+export function coordinatorSettings(
+  coordinator: Config["coordinator"],
+  agent: z.infer<typeof agentKindSchema>,
+  primary?: z.infer<typeof agentKindSchema>,
+): { model?: string | undefined; effort?: string | undefined } {
+  const own = agent === "claude" || agent === "codex" ? coordinator[agent] : undefined;
+  const isPrimary = primary === undefined || agent === primary;
+  return {
+    model: own?.model ?? (isPrimary ? coordinator.model : undefined),
+    effort: own?.effort ?? (isPrimary ? coordinator.effort : undefined),
+  };
+}
 
 /**
  * The model and effort for a Worker on `agent`: that agent's own setting, else the general one,

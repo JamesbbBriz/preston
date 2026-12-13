@@ -10,8 +10,13 @@ import { isChatChannelKind } from "../channels/registry.js";
 import { formatSize } from "../channels/shared/files.js";
 import type { Clock } from "../clock.js";
 import { ConfigError, type ConfigManager, maskConfig } from "../config/config.js";
-import { type Config, workerSettings } from "../config/schema.js";
-import type { Coordinator } from "../coordinator/coordinator.js";
+import {
+  type Config,
+  type CoordinatorAgent,
+  coordinatorSettings,
+  workerSettings,
+} from "../config/schema.js";
+import { type Coordinator, resolveCoordinatorAgent } from "../coordinator/coordinator.js";
 import { briefSchema } from "../goals/brief.js";
 import type { GoalEngine, StrategyAction } from "../goals/engine.js";
 import { describeGoalState } from "../goals/status.js";
@@ -483,19 +488,57 @@ async function checkChange(
     const problem = await installed(agent);
     if (problem) problems.push(problem);
   }
-  const coordinatorAgent = next.coordinator.agent;
-  if (coordinatorAgent && !isDeepStrictEqual(current.coordinator, next.coordinator)) {
-    if (coordinatorAgent !== current.coordinator.agent) {
-      const problem = await installed(coordinatorAgent);
+  const coordinatorChanged =
+    !isDeepStrictEqual(current.coordinator, next.coordinator) ||
+    (!next.coordinator.agent && !isDeepStrictEqual(current.agents.enabled, next.agents.enabled));
+  if (coordinatorChanged) {
+    if (next.coordinator.agent && next.coordinator.agent !== current.coordinator.agent) {
+      const problem = await installed(next.coordinator.agent);
       if (problem) problems.push(problem);
     }
-    const check = await deps.models.check(
-      coordinatorAgent,
-      next.coordinator.model,
-      next.coordinator.effort,
-    );
-    if (!check.ok) problems.push(check.reason);
-    else if (check.warning) warnings.push(check.warning);
+    const currentPrimary =
+      current.coordinator.agent ?? resolveCoordinatorAgent(current, deps.adapters);
+    const primaryCoordinator =
+      next.coordinator.agent ?? resolveCoordinatorAgent(next, deps.adapters);
+    const topLevelChanged =
+      current.coordinator.model !== next.coordinator.model ||
+      current.coordinator.effort !== next.coordinator.effort ||
+      currentPrimary !== primaryCoordinator;
+    const coordinatorAgents = new Set<CoordinatorAgent>();
+    if (
+      primaryCoordinator &&
+      (topLevelChanged ||
+        ((primaryCoordinator === "claude" || primaryCoordinator === "codex") &&
+          !isDeepStrictEqual(
+            current.coordinator[primaryCoordinator],
+            next.coordinator[primaryCoordinator],
+          )))
+    ) {
+      coordinatorAgents.add(primaryCoordinator);
+    }
+    if (
+      next.coordinator.claude &&
+      !isDeepStrictEqual(current.coordinator.claude, next.coordinator.claude)
+    ) {
+      coordinatorAgents.add("claude");
+    }
+    if (
+      next.coordinator.codex &&
+      !isDeepStrictEqual(current.coordinator.codex, next.coordinator.codex)
+    ) {
+      coordinatorAgents.add("codex");
+    }
+    for (const agent of coordinatorAgents) {
+      const { model, effort } = primaryCoordinator
+        ? coordinatorSettings(next.coordinator, agent, primaryCoordinator)
+        : agent === "claude" || agent === "codex"
+          ? (next.coordinator[agent] ?? {})
+          : {};
+      if (!model && !effort) continue;
+      const check = await deps.models.check(agent, model, effort);
+      if (!check.ok) problems.push(check.reason);
+      else if (check.warning) warnings.push(check.warning);
+    }
   }
   const workersChanged =
     !isDeepStrictEqual(current.workers, next.workers) ||
