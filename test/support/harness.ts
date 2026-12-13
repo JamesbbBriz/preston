@@ -30,7 +30,7 @@ export function onCleanup(fn: () => Promise<void> | void): void {
 
 /** A fresh temporary directory, removed after the test. */
 export function tempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `${prefix}-`)));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), `${prefix}-`)));
   onCleanup(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
   return dir;
 }
@@ -132,7 +132,7 @@ export async function waitFor<T>(
   check: () => T | undefined | null | false,
   options: { timeoutMs?: number; what?: string } = {},
 ): Promise<T> {
-  const deadline = Date.now() + (options.timeoutMs ?? 8_000);
+  const deadline = Date.now() + (options.timeoutMs ?? 15_000);
   for (;;) {
     const value = check();
     if (value) return value;

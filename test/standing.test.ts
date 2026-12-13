@@ -1,3 +1,4 @@
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
@@ -165,6 +166,10 @@ describe("standing orders", () => {
     });
     expect(policy(site).landing.autoMergePublishing).toBe(false);
     expect(policy(join(site, "sub")).landing.autoMergePublishing).toBe(false);
+    const alias = join(tempDir("alias"), "site");
+    symlinkSync(site, alias, process.platform === "win32" ? "junction" : undefined);
+    expect(policy(alias).landing.autoMergePublishing).toBe(false);
+    expect(policy(join(alias, "sub")).landing.autoMergePublishing).toBe(false);
     expect(policy(other).landing.autoMergePublishing).toBe(true);
 
     await t.call(p, "standing_order_disable", { id: global.id, reason: "never mind" });

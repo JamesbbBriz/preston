@@ -132,7 +132,7 @@ export async function installVersion(exec: RunProgram, version: string): Promise
 
 function safeRealpath(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     return path;
   }

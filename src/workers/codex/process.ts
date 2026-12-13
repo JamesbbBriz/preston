@@ -1,4 +1,4 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { spawnTree } from "../../util/process-tree.js";
@@ -66,6 +66,19 @@ function needsShell(file: string): boolean {
   return isWindows && /\.(cmd|bat)$/i.test(file);
 }
 
+/** On Windows, matches the actual on-disk filename casing (PATHEXT uses uppercase like `.EXE`). */
+function onDiskCase(candidate: string): string {
+  if (!isWindows) return candidate;
+  const dir = path.dirname(candidate);
+  const target = path.basename(candidate).toLowerCase();
+  try {
+    const match = readdirSync(dir).find((name) => name.toLowerCase() === target);
+    return match ? path.join(dir, match) : candidate;
+  } catch {
+    return candidate;
+  }
+}
+
 /**
  * Finds the executable the way the OS would, without a shell: PATH, plus PATHEXT on Windows
  * (so `codex` resolves to `codex.exe` or the npm `codex.cmd` shim).
@@ -81,7 +94,8 @@ export function resolveExecutable(executable: string, env: NodeJS.ProcessEnv): R
   if (hasDir) {
     for (const candidate of withExtensions(path.resolve(executable))) {
       if (isExecutableFile(candidate)) {
-        return { command: candidate, path: candidate, shell: needsShell(candidate) };
+        const resolved = onDiskCase(candidate);
+        return { command: resolved, path: resolved, shell: needsShell(resolved) };
       }
     }
     return { command: executable, shell: needsShell(executable) };
@@ -91,7 +105,8 @@ export function resolveExecutable(executable: string, env: NodeJS.ProcessEnv): R
   for (const dir of searchPath.split(path.delimiter).filter(Boolean)) {
     for (const candidate of withExtensions(path.join(dir, executable))) {
       if (isExecutableFile(candidate)) {
-        return { command: candidate, path: candidate, shell: needsShell(candidate) };
+        const resolved = onDiskCase(candidate);
+        return { command: resolved, path: resolved, shell: needsShell(resolved) };
       }
     }
   }

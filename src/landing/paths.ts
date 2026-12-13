@@ -1,17 +1,30 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /**
  * The one spelling of a folder Preston uses to identify it: absolute, symlinks resolved, and on
- * Windows the real letter case. Falls back to the resolved path when the folder is missing.
+ * Windows the real letter case and long path. When the leaf does not exist yet, walks up to the
+ * deepest existing ancestor so parent symlinks and Windows 8.3 short names still resolve.
  */
 export function canonicalPath(path: string): string {
   const absolute = resolve(path);
   try {
     return realpathSync.native(absolute);
   } catch {
-    return absolute;
+    const tail: string[] = [];
+    let current = absolute;
+    for (;;) {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      tail.push(basename(current));
+      current = parent;
+      try {
+        return join(realpathSync.native(current), ...tail.reverse());
+      } catch {
+        // Keep walking up until an ancestor exists.
+      }
+    }
   }
 }
 

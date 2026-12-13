@@ -29,7 +29,7 @@ export function onCleanup(fn: () => Promise<void> | void): void {
 }
 
 export function tempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), `preston-smoke-${prefix}-`)));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), `preston-smoke-${prefix}-`)));
   // SMOKE_KEEP=1 keeps the temporary folders, to inspect transcripts and logs after a failure.
   if (process.env.SMOKE_KEEP) console.log(`kept ${dir}`);
   else onCleanup(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));

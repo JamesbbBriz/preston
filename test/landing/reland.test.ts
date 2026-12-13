@@ -13,19 +13,11 @@ import {
   tempDir,
   waitFor,
 } from "../support/harness.js";
-import { branches, worktreesIn, writingWorker } from "../support/landing.js";
+import { advanceHours, branches, worktreesIn, writingWorker } from "../support/landing.js";
 import { teacher } from "../support/teach.js";
 
 const read = (dir: string, file: string) => readFileSync(join(dir, file), "utf8");
 const publishingRepo = () => initRepo({ "README.md": "# site\n", "vercel.json": "{}\n" });
-
-/** Moves the clock on an hour at a time, letting the hourly tidy-up run its Git commands. */
-async function advanceHours(clock: ManualClock, done: () => boolean, maxHours = 6) {
-  for (let hour = 0; hour < maxHours && !done(); hour++) {
-    await clock.advance(3_600_000);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-}
 
 /** Starts a Goal in `repo` and answers its publishing question with `answer`. */
 async function heldGoal(repo: string, answer: "yes" | "no", config = TEST_CONFIG) {

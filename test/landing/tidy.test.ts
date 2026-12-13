@@ -11,7 +11,7 @@ import {
   TEST_CONFIG,
   waitFor,
 } from "../support/harness.js";
-import { branches, worktreesIn } from "../support/landing.js";
+import { advanceHours, branches, worktreesIn } from "../support/landing.js";
 
 /** A Worker that leaves `file` unsaved in its folder and then never finishes. */
 const stuckWorker =
@@ -70,10 +70,7 @@ describe("working copies of Goals that ended without landing", () => {
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(existsSync(join(folder ?? "", "wip.txt"))).toBe(true);
 
-    for (let hour = 0; hour < 4 && worktreesIn(p.home).length; hour++) {
-      await clock.advance(3_600_000);
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
+    await advanceHours(clock, () => worktreesIn(p.home).length === 0);
 
     expect(worktreesIn(p.home)).toEqual([]);
     const branch = branches(repo).find((b) => /^preston\/g-/.test(b)) as string;

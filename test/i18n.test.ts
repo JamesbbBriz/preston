@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { fixedWord } from "../src/channels/router.js";
 import { statusText } from "../src/goals/status.js";
@@ -8,7 +8,7 @@ import { languageFromLocale, setLanguage } from "../src/i18n/index.js";
 import { parseYesNo } from "../src/landing/messages.js";
 import { ActivityIndicator, type Timers } from "../src/terminal/activity.js";
 import type { FakeScript, FakeTurn } from "../src/workers/fake/index.js";
-import { ownerMessage, startPreston, waitFor } from "./support/harness.js";
+import { ownerMessage, startPreston, tempDir, waitFor } from "./support/harness.js";
 
 afterEach(() => setLanguage("en"));
 
@@ -160,7 +160,7 @@ describe("the thinking indicator", () => {
 describe("saving the logo", () => {
   test("logo_save copies the PNG to the folder and returns a file link", async () => {
     const results: string[] = [];
-    const folder = join(mkdtempSync(join(tmpdir(), "preston-logo-")), "nested");
+    const folder = join(tempDir("preston-logo"), "nested");
     const p = await startPreston({
       scenario: {
         coordinator: async (turn: FakeTurn) => {
@@ -175,7 +175,7 @@ describe("saving the logo", () => {
 
     const saved = JSON.parse(results[0] as string) as { saved: string; link: string };
     expect(saved.saved).toBe(join(folder, "preston-logo.png"));
-    expect(saved.link).toBe(`file://${saved.saved}`);
+    expect(saved.link).toBe(pathToFileURL(saved.saved).href);
     expect(statSync(saved.saved).size).toBeGreaterThan(1_000);
     expect(readFileSync(saved.saved).subarray(1, 4).toString()).toBe("PNG");
   });

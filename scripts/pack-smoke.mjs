@@ -51,13 +51,23 @@ try {
   // npm puts global bins in <prefix>/bin on POSIX and as <prefix>\preston.cmd on Windows.
   // A .cmd file can only be started through cmd.exe, hence the shell there.
   const bin = windows ? join(prefix, "preston.cmd") : join(prefix, "bin", "preston");
-  const version = run(windows ? `"${bin}"` : bin, ["--version"], { cwd: work, shell: windows });
+  const binEnv = { ...process.env, PRESTON_HOME: join(work, "home") };
+  const version = run(windows ? `"${bin}"` : bin, ["--version"], {
+    cwd: work,
+    env: binEnv,
+    shell: windows,
+  });
   check(version.stdout.trim() === pkg.version, `expected ${pkg.version}, got ${version.stdout}`);
   check(version.stderr.trim() === "", `unexpected stderr: ${version.stderr}`);
   console.log(`installed preston --version: ${version.stdout.trim()}`);
 
   const runBin = (args) =>
-    spawnSync(windows ? `"${bin}"` : bin, args, { cwd: work, encoding: "utf8", shell: windows });
+    spawnSync(windows ? `"${bin}"` : bin, args, {
+      cwd: work,
+      env: binEnv,
+      encoding: "utf8",
+      shell: windows,
+    });
 
   // Only `preston` and `preston stop` are commands; `-h` explains them and exits 0.
   const help = runBin(["-h"]);

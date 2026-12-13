@@ -1,5 +1,6 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import { type Clock, isoNow } from "../clock.js";
+import { canonicalPath, isInside } from "../landing/paths.js";
 import { all, type Db, one, run, transaction } from "../store/db.js";
 import { newId } from "../util/ids.js";
 import { looksLikeSecret } from "../util/secrets.js";
@@ -212,7 +213,7 @@ export class StandingOrders {
       if (!isAbsolute(def.scope.path)) {
         throw new StandingOrderError("A project scope needs an absolute folder path.");
       }
-      def.scope = { kind: "project", path: resolve(def.scope.path) };
+      def.scope = { kind: "project", path: canonicalPath(def.scope.path) };
     }
     const everything = [def.title, def.authority, ...def.constraints, ...def.escalation].join("\n");
     if (looksLikeSecret(everything)) {
@@ -271,8 +272,7 @@ function scopeMatches(
       return context.scheduleId === scope.scheduleId;
     case "project": {
       if (!context.projectPath) return false;
-      const rel = relative(resolve(scope.path), resolve(context.projectPath));
-      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+      return isInside(scope.path, context.projectPath);
     }
   }
 }

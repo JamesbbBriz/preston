@@ -79,7 +79,7 @@ async function start(
       ...(options.worker ? { worker: options.worker } : {}),
       ...(options.coordinator ? { coordinator: options.coordinator } : {}),
     },
-    config: { ...TEST_CONFIG, ...options.config },
+    config: { ...TEST_CONFIG, schedules: { tickMs: DAY }, ...options.config },
   });
   return { p, clock };
 }

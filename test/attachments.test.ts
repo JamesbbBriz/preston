@@ -1,6 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { FakeChannel } from "../src/channels/fake/index.js";
 import { TerminalChannel } from "../src/channels/terminal.js";
@@ -17,7 +18,7 @@ import {
 } from "./support/harness.js";
 
 function folderWith(name: string, content: string): { dir: string; path: string } {
-  const dir = mkdtempSync(join(tmpdir(), "preston-files-"));
+  const dir = tempDir("preston-files");
   const path = join(dir, name);
   writeFileSync(path, content);
   return { dir, path };
@@ -162,7 +163,7 @@ describe("files a Worker makes for the user", () => {
     p.owner.receive("draw me a cat");
     await waitFor(() => prompts.length > 0, { what: "a Coordinator turn" });
     expect(prompts[0]).toContain(`Scratch folder for one-off requests`);
-    expect(prompts[0]).toContain(`${p.home}/scratch`);
+    expect(prompts[0]).toContain(join(p.home, "scratch"));
   });
 });
 
@@ -231,11 +232,13 @@ describe("the terminal", () => {
       log: () => {},
     });
     terminal.attach({ send: (m) => lines.push(m.text) });
+    const file = join(tmpdir(), "a b.png");
     await terminal.send({
       text: "Here.",
       kind: "reply",
-      files: [{ path: "/tmp/a b.png", name: "a b.png" }],
+      files: [{ path: file, name: "a b.png" }],
     });
-    expect(lines).toEqual(["Here.\na b.png: file:///tmp/a%20b.png"]);
+    expect(lines).toEqual([`Here.\na b.png: ${pathToFileURL(file).href}`]);
+    expect(lines[0]).toMatch(/a%20b\.png$/);
   });
 });

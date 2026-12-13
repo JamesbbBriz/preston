@@ -81,7 +81,7 @@ describe("what Preston may update", () => {
     expect(await installKind(npm.run, root)).toEqual({ kind: "global" });
 
     const link = join(tempDir("link"), "preston");
-    symlinkSync(root, link);
+    symlinkSync(root, link, process.platform === "win32" ? "junction" : undefined);
     expect(await installKind(npm.run, link)).toEqual({ kind: "global" });
   });
 

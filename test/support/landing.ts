@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import type { ManualClock } from "../../src/clock.js";
 import type { FakeScript } from "../../src/workers/fake/index.js";
 import { git, write } from "./git.js";
 import { goalCreatingCoordinator, ownerMessage, reportingWorker, waitFor } from "./harness.js";
@@ -51,6 +52,21 @@ export function loggingCheck(log: string, files: string[]) {
     name: "it works",
     command: `node -e "const fs=require('fs');fs.appendFileSync('${logPath}',[${probe}].join()+'\\n')"`,
   };
+}
+
+/** Moves the clock on an hour at a time, giving the hourly tidy-up time to finish its Git work. */
+export async function advanceHours(
+  clock: ManualClock,
+  done: () => boolean,
+  maxHours = 6,
+): Promise<void> {
+  for (let hour = 0; hour < maxHours && !done(); hour++) {
+    await clock.advance(3_600_000);
+    const deadline = Date.now() + 2_000;
+    while (!done() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
 }
 
 export { waitFor };
