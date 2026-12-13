@@ -82,6 +82,27 @@ export class Inbox {
       at: isoNow(this.clock),
     });
   }
+
+  /** Handled owner messages within `[sinceIso, untilIso]`, oldest first. */
+  handledBetween(
+    sinceIso: string,
+    untilIso: string,
+    limit = 500,
+  ): { text: string; receivedAt: string }[] {
+    return all<{ text: string; at: string }>(
+      this.db,
+      `SELECT text, at FROM (
+         SELECT id, text, COALESCE(handled_at, received_at) AS at
+         FROM inbound_messages
+         WHERE state = 'handled'
+           AND COALESCE(handled_at, received_at) >= :since
+           AND COALESCE(handled_at, received_at) <= :until
+         ORDER BY at DESC, id DESC
+         LIMIT :limit
+       ) ORDER BY at ASC, id ASC`,
+      { since: sinceIso, until: untilIso, limit },
+    ).map((row) => ({ text: row.text, receivedAt: row.at }));
+  }
 }
 
 function toStored(row: Row): StoredMessage {

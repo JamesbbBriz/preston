@@ -5,6 +5,7 @@ import type { ConfigManager } from "../config/config.js";
 import type { HomePaths } from "../home.js";
 import { errorMessage, type Logger } from "../log.js";
 import { buildDigest, type Digest, type DigestSource, renderDigest } from "./digest.js";
+import { analyzeRecurringInsights, type OwnerMessage } from "./insights.js";
 
 export interface ReviewerDeps {
   clock: Clock;
@@ -12,6 +13,10 @@ export interface ReviewerDeps {
   config: ConfigManager;
   paths: HomePaths;
   source(since: number): DigestSource;
+  /** Wider history window for cross-period recurring pattern detection. Defaults to 14 days. */
+  historyWindowMs?: number;
+  /** Recent handled owner messages in `[since, until]`, for detecting repeated chat reminders. */
+  ownerMessages?(since: number, until: number): OwnerMessage[];
   /** Hands the digest to the Coordinator to consider. */
   raise(review: { digest: Digest; file: string }): void;
   /** The Coordinator is not in the middle of something. */
@@ -20,6 +25,8 @@ export interface ReviewerDeps {
 
 /** Never look back further than this, even after a long time off. */
 export const MAX_LOOKBACK_MS = 7 * 24 * 3_600_000;
+/** Default wider history window inspected for multi-day recurring patterns. */
+export const DEFAULT_HISTORY_WINDOW_MS = 14 * 24 * 3_600_000;
 const BUSY_RETRY_MS = 15 * 60_000;
 const MAX_WAIT_MS = 60 * 60_000;
 
@@ -73,7 +80,7 @@ export class Reviewer {
   digest(days: number): Digest {
     const until = this.deps.clock.now();
     const since = until - days * 24 * 3_600_000;
-    return buildDigest(this.deps.source(since), since, until);
+    return this.build(since, until).digest;
   }
 
   /** One look back if it is due and the Coordinator is free. Never throws. */
@@ -96,9 +103,9 @@ export class Reviewer {
     try {
       const until = this.deps.clock.now();
       const since = Math.max(readLast(this.deps.paths) ?? until, until - MAX_LOOKBACK_MS);
-      const digest = buildDigest(this.deps.source(since), since, until);
+      const { digest, hasFreshInsight } = this.build(since, until);
       writeLast(this.deps.paths, until);
-      if (digest.findings.length > 0) {
+      if (digest.findings.length > 0 || hasFreshInsight) {
         const file = this.keep(digest);
         this.deps.raise({ digest, file });
       }
@@ -107,6 +114,28 @@ export class Reviewer {
       writeLast(this.deps.paths, this.deps.clock.now());
     }
     this.schedule(this.untilDue());
+  }
+
+  private build(since: number, until: number): { digest: Digest; hasFreshInsight: boolean } {
+    const periodSource = this.deps.source(since);
+    const digest = buildDigest(periodSource, since, until);
+    const historyWindowMs = this.deps.historyWindowMs ?? DEFAULT_HISTORY_WINDOW_MS;
+    if (historyWindowMs <= 0) return { digest, hasFreshInsight: false };
+    const historySince = Math.min(since, until - historyWindowMs);
+    const historySource = historySince === since ? periodSource : this.deps.source(historySince);
+    const ownerMessages = this.deps.ownerMessages?.(historySince, until);
+    const analyzed = analyzeRecurringInsights(
+      ownerMessages ? { ...historySource, ownerMessages } : historySource,
+      { since: historySince, until },
+    );
+    if (analyzed.length === 0) return { digest, hasFreshInsight: false };
+    const hasFreshInsight = analyzed.some(
+      (item) => item.latestAt !== undefined && item.latestAt >= since && item.latestAt <= until,
+    );
+    return {
+      digest: { ...digest, recurringInsights: analyzed.map((item) => item.insight) },
+      hasFreshInsight,
+    };
   }
 
   private untilDue(): number {

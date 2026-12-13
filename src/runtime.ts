@@ -297,6 +297,8 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       verifications: (goalId) => store.verifications(goalId),
       questions: questions.askedSince(new Date(since).toISOString()),
     }),
+    ownerMessages: (since, until) =>
+      inbox.handledBetween(new Date(since).toISOString(), new Date(until).toISOString()),
     raise: (review) => coordinator.submit({ kind: "review", ...review }),
     isIdle: () => !coordinator.isBusy(),
   });

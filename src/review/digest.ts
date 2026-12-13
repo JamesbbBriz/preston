@@ -1,5 +1,6 @@
 import type { Goal, Run, Verification } from "../goals/store.js";
 import type { Question } from "../questions/questions.js";
+import type { RecurringInsight } from "./insights.js";
 
 /**
  * A plain account of how the work went over a period, built from what Preston already records
@@ -44,6 +45,8 @@ export interface Digest {
   notFinished: number;
   inProgress: number;
   findings: Finding[];
+  /** Multi-day recurring friction patterns across a wider history window, when any qualify. */
+  recurringInsights?: RecurringInsight[];
 }
 
 /** The most findings of each kind kept, so a busy period stays readable. */
@@ -165,23 +168,30 @@ export function renderDigest(digest: Digest, wrap: (text: string) => string = (t
   ];
   if (digest.findings.length === 0) {
     lines.push("Nothing notable: no failures, stalls, failed checks, user questions or repeats.");
-    return lines.join("\n");
+  } else {
+    const titles: Record<FindingKind, string> = {
+      not_finished: "Work that did not finish",
+      unverified: "Work that finished but could not be checked",
+      struggle: "Workers that stalled, needed recovering or changed strategy",
+      failed_checks: "Checks that failed",
+      user_questions: "Questions the user had to answer",
+      repeated_requests: "Requests that came back",
+    };
+    for (const kind of Object.keys(titles) as FindingKind[]) {
+      const items = digest.findings.filter((f) => f.kind === kind);
+      if (items.length === 0) continue;
+      lines.push("", `${titles[kind]}:`);
+      for (const item of items) {
+        lines.push(`- ${wrap(item.text)}`);
+        if (item.transcripts.length) lines.push(`  transcripts: ${item.transcripts.join(", ")}`);
+      }
+    }
   }
-  const titles: Record<FindingKind, string> = {
-    not_finished: "Work that did not finish",
-    unverified: "Work that finished but could not be checked",
-    struggle: "Workers that stalled, needed recovering or changed strategy",
-    failed_checks: "Checks that failed",
-    user_questions: "Questions the user had to answer",
-    repeated_requests: "Requests that came back",
-  };
-  for (const kind of Object.keys(titles) as FindingKind[]) {
-    const items = digest.findings.filter((f) => f.kind === kind);
-    if (items.length === 0) continue;
-    lines.push("", `${titles[kind]}:`);
-    for (const item of items) {
-      lines.push(`- ${wrap(item.text)}`);
-      if (item.transcripts.length) lines.push(`  transcripts: ${item.transcripts.join(", ")}`);
+  if (digest.recurringInsights?.length) {
+    lines.push("", "Recurring patterns across recent days:");
+    for (const insight of digest.recurringInsights) {
+      lines.push(`- ${wrap(insight.summary)}`);
+      if (insight.suggestionHint) lines.push(`  suggestion: ${wrap(insight.suggestionHint)}`);
     }
   }
   return lines.join("\n");
@@ -256,7 +266,7 @@ export function similarGroups(goals: Goal[]): Goal[][] {
   return groups;
 }
 
-function jaccard(a: Set<string>, b: Set<string>): number {
+export function jaccard(a: Set<string>, b: Set<string>): number {
   let shared = 0;
   for (const w of a) if (b.has(w)) shared++;
   return shared / (a.size + b.size - shared || 1);
