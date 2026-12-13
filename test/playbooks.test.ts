@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { ManualClock } from "../src/clock.js";
-import { normalizeSlug, Playbooks } from "../src/playbooks/service.js";
+import { normalizeSlug, Playbooks, renderPlaybook } from "../src/playbooks/service.js";
 import { openDatabase } from "../src/store/db.js";
 import {
   brief,
@@ -38,7 +38,7 @@ async function runGoal(
 function playbooksAt(
   dir: string,
   options: {
-    tokenBudget?: number;
+    tokenBudget?: number | (() => number);
     isKnownSecret?: (text: string) => boolean;
     clock?: ManualClock;
   } = {},
@@ -50,7 +50,12 @@ function playbooksAt(
     db,
     clock,
     isKnownSecret: options.isKnownSecret,
-    settings: () => ({ tokenBudget: options.tokenBudget ?? 1_200 }),
+    settings: () => ({
+      tokenBudget:
+        typeof options.tokenBudget === "function"
+          ? options.tokenBudget()
+          : (options.tokenBudget ?? 1_200),
+    }),
   });
   playbooks.init();
   return { playbooks, db, clock };
@@ -169,7 +174,8 @@ describe("playbooks service", () => {
     const dir = tempDir("playbooks");
     const app = tempDir("app");
     const other = tempDir("app-other");
-    const { playbooks } = playbooksAt(dir, { tokenBudget: 80 });
+    let tokenBudget = 1_200;
+    const { playbooks } = playbooksAt(dir, { tokenBudget: () => tokenBudget });
 
     playbooks.save({
       slug: "global-general",
@@ -220,7 +226,11 @@ describe("playbooks service", () => {
     });
     expect(inOther.map((p) => p.slug)).toEqual(["global-general"]);
 
-    // Token budget (80 * 4 = 320 chars) keeps highest-priority entries and reports what was omitted.
+    // Set budget dynamically to fit only the top two playbooks regardless of OS temp-dir path length.
+    const topTwoChars =
+      renderPlaybook(inSubdir[0] as NonNullable<(typeof inSubdir)[number]>).length +
+      renderPlaybook(inSubdir[1] as NonNullable<(typeof inSubdir)[number]>).length;
+    tokenBudget = Math.ceil((topTwoChars + 2) / 4);
     const rendered = playbooks.render({
       projectPath: app,
       text: "Run database migration",
