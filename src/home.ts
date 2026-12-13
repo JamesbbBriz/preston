@@ -213,6 +213,9 @@ export function applyHomeProcessEnv(
     }
     env[name] = value;
   }
+  if (!findVariable(env, SOCKET_TMP_MARKER)) {
+    env[SOCKET_TMP_MARKER] = SOCKET_TMP;
+  }
   env[SET_MARKER] = Object.keys(values).join(",");
   mkdirSync(paths.tmp, { recursive: true, mode: 0o700 });
   mkdirSync(paths.cache, { recursive: true, mode: 0o700 });
@@ -221,7 +224,8 @@ export function applyHomeProcessEnv(
 
 // Unix socket paths are limited to about 104 bytes on macOS.
 const MAX_SOCKET_PATH = 100;
-const SOCKET_TMP = process.platform === "win32" ? tmpdir() : "/tmp";
+const SOCKET_TMP_MARKER = "PRESTON_SOCKET_TMPDIR";
+const SOCKET_TMP = process.env[SOCKET_TMP_MARKER]?.trim() || tmpdir();
 
 /** The IPC endpoint of a home folder. */
 export function ipcEndpoint(root: string): string {
