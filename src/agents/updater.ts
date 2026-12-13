@@ -27,6 +27,16 @@ export type UpdateOutcome =
   | "needs_attention"
   | "skipped";
 
+export interface ManualUpdateItem {
+  agent: AgentKind;
+  label: string;
+  outcome: UpdateOutcome | "busy" | "unsupported";
+  fromVersion?: string;
+  toVersion?: string;
+  detail?: string;
+  line?: string;
+}
+
 /** What is known about one agent CLI, for status and tools. */
 export interface AgentCliState {
   agent: AgentKind;
@@ -76,6 +86,7 @@ export class AgentUpdater {
   private running = new Set<AgentKind>();
   private cycles = new Map<AgentKind, number>();
   private stopped = true;
+  private stopGeneration = 0;
 
   constructor(private readonly deps: UpdaterDeps) {}
 
@@ -86,6 +97,7 @@ export class AgentUpdater {
 
   stop(): void {
     this.stopped = true;
+    this.stopGeneration += 1;
     for (const timer of this.timers.values()) timer.cancel();
     this.timers.clear();
   }
@@ -148,6 +160,76 @@ export class AgentUpdater {
     }
   }
 
+  /**
+   * Checks and updates one agent CLI (or every updatable CLI) immediately without waiting for the
+   * background schedule. Never interrupts an active Run or Coordinator turn, and never modifies
+   * package-manager-managed or administrator-owned installs.
+   */
+  async updateNow(target?: AgentKind): Promise<ManualUpdateItem[]> {
+    const enabled = this.deps.config.get().agents.enabled;
+    const candidates = target
+      ? [target]
+      : this.updatable().filter((agent) => agent !== "fake" || enabled.includes("fake"));
+    return Promise.all(candidates.map((agent) => this.updateOneNow(agent)));
+  }
+
+  private async updateOneNow(agent: AgentKind): Promise<ManualUpdateItem> {
+    const adapter = this.deps.adapters.get(agent);
+    if (!adapter?.update) {
+      return this.manualItem(agent, "unsupported", {
+        detail: "This agent CLI does not support in-place updates.",
+        includeLine: false,
+      });
+    }
+    if (this.running.has(agent) || this.deps.busy(agent)) {
+      const before = this.state(agent);
+      return this.manualItem(agent, "busy", {
+        fromVersion: before?.version,
+        detail:
+          "CLI is currently in use by an active Run or Coordinator turn; try again when idle.",
+      });
+    }
+    const stopGen = this.stopGeneration;
+    const shouldAbort = () => this.stopGeneration !== stopGen;
+    this.running.add(agent);
+    let item: ManualUpdateItem | undefined;
+    try {
+      item = await this.update(agent, shouldAbort);
+    } finally {
+      this.running.delete(agent);
+    }
+    if (!item) {
+      return this.manualItem(agent, "skipped", {
+        detail: "Update cancelled because Preston is stopping.",
+        includeLine: false,
+      });
+    }
+    if (!this.stopped) this.schedule(agent, this.nextDelay(agent));
+    return item;
+  }
+
+  private manualItem(
+    agent: AgentKind,
+    outcome: ManualUpdateItem["outcome"],
+    fields: {
+      fromVersion?: string;
+      toVersion?: string;
+      detail?: string;
+      includeLine?: boolean;
+    } = {},
+  ): ManualUpdateItem {
+    const line = fields.includeLine === false ? undefined : this.line(agent);
+    return {
+      agent,
+      label: agentLabel(agent),
+      outcome,
+      ...(fields.fromVersion ? { fromVersion: fields.fromVersion } : {}),
+      ...(fields.toVersion ? { toVersion: fields.toVersion } : {}),
+      ...(fields.detail ? { detail: fields.detail } : {}),
+      ...(line ? { line } : {}),
+    };
+  }
+
   // ---- Scheduling ---------------------------------------------------------------------------
 
   private updatable(): AgentKind[] {
@@ -186,7 +268,11 @@ export class AgentUpdater {
   }
 
   private async tick(agent: AgentKind): Promise<void> {
-    if (this.stopped || this.running.has(agent)) return;
+    if (this.stopped) return;
+    if (this.running.has(agent)) {
+      this.schedule(agent, UPDATE_RETRY_MS);
+      return;
+    }
     const config = this.deps.config.get();
     if (!config.agents.autoUpdate || !config.agents.enabled.includes(agent)) {
       this.schedule(agent, this.nextDelay(agent));
@@ -199,7 +285,7 @@ export class AgentUpdater {
     }
     this.running.add(agent);
     try {
-      await this.update(agent);
+      await this.update(agent, () => this.stopped);
     } finally {
       this.running.delete(agent);
     }
@@ -208,24 +294,33 @@ export class AgentUpdater {
 
   // ---- One update -----------------------------------------------------------------------------
 
-  private async update(agent: AgentKind): Promise<void> {
+  private async update(
+    agent: AgentKind,
+    shouldAbort: () => boolean,
+  ): Promise<ManualUpdateItem | undefined> {
     const adapter = this.deps.adapters.get(agent);
-    if (!adapter?.update) return;
+    if (!adapter?.update) return undefined;
     const { log } = this.deps;
     const label = agentLabel(agent);
     const stored = this.state(agent);
 
     const before = await detect(adapter);
-    if (this.stopped) return;
+    if (shouldAbort()) return undefined;
     if (!healthy(before)) {
       // Not ours to fix: a CLI that is missing or signed out is the setup and sign-in paths' job.
+      const outcome: UpdateOutcome = stored?.attention ? "needs_attention" : "skipped";
+      const detail = before.problem ?? "it is not installed or not signed in";
+      const version = before.version ?? stored?.version;
       this.save(agent, {
-        version: before.version ?? stored?.version,
-        result: stored?.attention ? "needs_attention" : "skipped",
-        detail: before.problem ?? "it is not installed or not signed in",
+        version,
+        result: outcome,
+        detail,
         keepAttention: true,
       });
-      return;
+      return this.manualItem(agent, outcome, {
+        fromVersion: version,
+        detail: stored?.attention ?? detail,
+      });
     }
     this.noteOutsideChange(agent, stored?.version, before.version);
     const cleared = stored?.attention !== undefined;
@@ -239,13 +334,21 @@ export class AgentUpdater {
         detail: stored.managedReason,
         managed: { version: before.version, reason: stored.managedReason ?? "" },
       });
-      return;
+      return this.manualItem(agent, "managed_externally", {
+        fromVersion: before.version,
+        toVersion: before.version,
+        detail: stored.managedReason ?? "managed outside Preston",
+      });
     }
 
     const blocked = (this.deps.checkInstall ?? checkInstall)(before.path);
     if (blocked) {
       this.markManaged(agent, before.version, blocked);
-      return;
+      return this.manualItem(agent, "managed_externally", {
+        fromVersion: before.version,
+        toVersion: before.version,
+        detail: blocked,
+      });
     }
 
     let result: UpdateResult;
@@ -254,29 +357,44 @@ export class AgentUpdater {
     } catch (err) {
       result = { updated: false, failed: true, detail: errorMessage(err) };
     }
-    if (this.stopped) return;
+    if (shouldAbort()) return undefined;
     log.info("agent update ran", { agent, ...result });
 
     if (!result.updated && (result.managedExternally || managedFromOutput(result.detail))) {
-      this.markManaged(agent, before.version, managedReason(result.detail));
-      return;
+      const reason = managedReason(result.detail);
+      this.markManaged(agent, before.version, reason);
+      return this.manualItem(agent, "managed_externally", {
+        fromVersion: before.version,
+        toVersion: before.version,
+        detail: reason,
+      });
     }
 
     const after = await detect(adapter);
-    if (this.stopped) return;
+    if (shouldAbort()) return undefined;
     const version = after.version ?? result.toVersion ?? before.version;
     if (!healthy(after)) {
       this.needsAttention(agent, before.version, version, after, label);
-      return;
+      return this.manualItem(agent, "needs_attention", {
+        fromVersion: before.version,
+        toVersion: version,
+        detail: this.state(agent)?.attention ?? after.problem,
+      });
     }
     const changed = Boolean(version && before.version && version !== before.version);
     if (changed && version) this.recordChange(agent, before.version, version, "update");
+    const outcome: UpdateOutcome = changed ? "updated" : result.failed ? "failed" : "up_to_date";
     this.save(agent, {
       version,
-      result: changed ? "updated" : result.failed ? "failed" : "up_to_date",
+      result: outcome,
       detail: result.detail,
     });
     if (changed && version) this.maybeTell(agent, before.version, version);
+    return this.manualItem(agent, outcome, {
+      fromVersion: before.version ?? result.fromVersion,
+      toVersion: version,
+      detail: result.detail,
+    });
   }
 
   private markManaged(agent: AgentKind, version: string | undefined, reason: string): void {

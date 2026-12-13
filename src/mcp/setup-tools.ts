@@ -3,13 +3,14 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
-import type { AgentUpdater } from "../agents/updater.js";
+import type { AgentUpdater, ManualUpdateItem } from "../agents/updater.js";
 import type { ChatChannels } from "../channels/chat.js";
 import type { ChannelHub } from "../channels/hub.js";
 import { CHAT_CHANNEL_KINDS, type ChatChannelKind } from "../channels/registry.js";
 import { maskSecret } from "../channels/shared/secrets.js";
 import { TERMINAL_CONVERSATION } from "../channels/terminal.js";
 import type { ConfigManager } from "../config/config.js";
+import { agentKindSchema } from "../config/schema.js";
 import type { Coordinator } from "../coordinator/coordinator.js";
 import { errorMessage } from "../log.js";
 import type { Pairings } from "../setup/pairing.js";
@@ -280,6 +281,57 @@ export function registerSetupTools(registry: ToolRegistry, deps: SetupToolDeps):
       };
     },
   });
+
+  registry.add({
+    name: "agents_update",
+    description:
+      "Check and update one coding agent CLI (claude, codex, or agy) or all installed updatable CLIs immediately without waiting for the background schedule. Skips any CLI currently busy with an active Run or Coordinator turn, and leaves package-manager-managed or administrator-owned installs untouched.",
+    roles,
+    input: z.strictObject({
+      agent: agentKindSchema
+        .optional()
+        .describe(
+          "Update only this agent CLI (claude, codex, or agy); omit to check all installed CLIs",
+        ),
+    }),
+    handler: async ({ agent }) => {
+      requireOwnerTurn();
+      const results = await deps.updater.updateNow(agent);
+      return {
+        results,
+        summary: formatUpdateSummary(results),
+      };
+    },
+  });
+}
+
+function formatUpdateSummary(results: ManualUpdateItem[]): string {
+  if (results.length === 0) return "No updatable agent CLIs are available.";
+  return results.map(formatUpdateLine).join("\n");
+}
+
+function formatUpdateLine(item: ManualUpdateItem): string {
+  if (item.outcome === "busy") {
+    return `${item.label}: busy — ${item.detail ?? "CLI is currently in use by an active Run or Coordinator turn; try again when idle."}`;
+  }
+  if (item.outcome === "unsupported") {
+    return `${item.label}: ${item.detail ?? "This agent CLI does not support in-place updates."}`;
+  }
+  if (item.line) return item.line;
+  switch (item.outcome) {
+    case "updated":
+      return `${item.label}: updated${item.fromVersion ? ` from ${item.fromVersion}` : ""}${item.toVersion ? ` to ${item.toVersion}` : ""}.`;
+    case "up_to_date":
+      return `${item.label}${item.toVersion ? ` ${item.toVersion}` : ""}: up to date.`;
+    case "managed_externally":
+      return `${item.label}${item.fromVersion ? ` ${item.fromVersion}` : ""}: ${item.detail ?? "managed outside Preston"}. Update it yourself.`;
+    case "needs_attention":
+      return `${item.label}: needs attention${item.detail ? ` — ${item.detail}` : ""}.`;
+    case "failed":
+      return `${item.label}: update failed${item.detail ? ` — ${item.detail}` : ""}.`;
+    case "skipped":
+      return `${item.label}: skipped${item.detail ? ` — ${item.detail}` : ""}.`;
+  }
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
