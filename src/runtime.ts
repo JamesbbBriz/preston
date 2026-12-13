@@ -29,6 +29,8 @@ import { Tokens, type ToolClient, ToolRegistry } from "./mcp/tools.js";
 import { registerWorkerTools } from "./mcp/worker-tools.js";
 import { Memory } from "./memory/service.js";
 import { registerMemoryTools } from "./memory/tools.js";
+import { Playbooks } from "./playbooks/service.js";
+import { registerPlaybookTools } from "./playbooks/tools.js";
 import { type Question, Questions } from "./questions/questions.js";
 import { QuotaMonitor } from "./quota/monitor.js";
 import { type Bucket, QuotaStore } from "./quota/store.js";
@@ -123,6 +125,7 @@ export interface Runtime {
   cliVersionChanges(agent: AgentKind): VersionChange[];
   /** Standing orders, including the typed flags other modules read (`effectivePolicy`). */
   readonly standing: StandingOrders;
+  readonly playbooks: Playbooks;
   readonly schedules: Scheduler;
   readonly memory: Memory;
 }
@@ -223,6 +226,14 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   });
   const standing = new StandingOrders(db, clock, () => config.get().standing);
   standing.seedDefaults();
+  const playbooks = new Playbooks({
+    dir: join(paths.root, "playbooks"),
+    db,
+    clock,
+    isKnownSecret: (text) => redactor.redact(text) !== text,
+    settings: () => config.get().playbooks,
+  });
+  playbooks.init();
   const memory = new Memory({
     dir: join(paths.root, "memory"),
     db,
@@ -252,6 +263,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     models,
     contextBlocks: () => [
       standing.render({ audience: "coordinator" }),
+      playbooks.contextBlock(),
       memory.contextBlock(),
       `Scratch folder for one-off requests that belong to no project (a picture, a document, a question to research): ${paths.scratch}`,
     ],
@@ -332,13 +344,21 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     adapter: (kind) => adapters.get(kind),
     mcpLaunch,
     landing,
-    workerContext: (goal) =>
-      standing.render({
-        audience: "worker",
-        projectPath: goal.projectPath,
-        scheduleId: scheduleStore.scheduleOfGoal(goal.id),
-        text: `${goal.brief.objective}\n${goal.brief.scope}`,
-      }),
+    workerContext: (goal) => {
+      const text = `${goal.brief.objective}\n${goal.brief.scope}`;
+      return [
+        standing.render({
+          audience: "worker",
+          projectPath: goal.projectPath,
+          scheduleId: scheduleStore.scheduleOfGoal(goal.id),
+          text,
+        }),
+        playbooks.render({
+          projectPath: goal.projectPath,
+          text,
+        }),
+      ];
+    },
     raiseWorkerQuestion,
     raiseGoalEvent: (event) => coordinator.submit({ kind: "goal_event", ...event }),
     raiseGoalOutcome: (outcome) => coordinator.submit({ kind: "goal_outcome", ...outcome }),
@@ -388,6 +408,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   registerLandingTools(tools, { landing });
   const requireOwnerTurn = ownerTurnGuard(coordinator);
   registerStandingTools(tools, { standing, requireOwnerTurn });
+  registerPlaybookTools(tools, { playbooks, requireOwnerTurn });
   registerScheduleTools(tools, { scheduler, coordinator, requireOwnerTurn });
   registerMemoryTools(tools, { memory, coordinator, requireOwnerTurn });
   registerSetupTools(tools, {
@@ -560,6 +581,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     cliState: (agent) => updater.state(agent),
     cliVersionChanges: (agent) => updater.versionChanges(agent),
     standing,
+    playbooks,
     schedules: scheduler,
     memory,
   };

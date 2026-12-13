@@ -196,6 +196,12 @@ export const configSchema = z.strictObject({
       tokenBudget: z.number().int().min(0).max(5_000).default(600),
     })
     .prefault({}),
+  playbooks: z
+    .strictObject({
+      /** Roughly how many tokens of playbooks go into one Worker's guidance (4 chars each). */
+      tokenBudget: z.number().int().min(0).max(10_000).default(1_200),
+    })
+    .prefault({}),
   schedules: z
     .strictObject({
       /** The longest the scheduler sleeps before looking at the clock again (also detects wake). */

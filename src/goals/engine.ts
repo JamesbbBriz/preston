@@ -110,8 +110,8 @@ export interface EngineDeps {
   mcpLaunch(token: string): McpLaunchSpec;
   /** Worktrees and landing (`src/landing`). Without it Goals work in the Project folder. */
   landing?: LandingHooks;
-  /** Extra guidance for a Goal's Worker (for example the standing orders that apply). */
-  workerContext?(goal: Goal): string;
+  /** Extra guidance for a Goal's Worker (standing orders and matching playbooks). */
+  workerContext?(goal: Goal): string | readonly string[];
   /** A Worker question still needs the Coordinator (used again after a restart). */
   raiseWorkerQuestion(question: Question): void;
   /** Asks the Coordinator how a stuck Goal should continue. */
@@ -1488,8 +1488,9 @@ export class GoalEngine {
   }
 }
 
-function withExtra(base: string, extra: string | undefined): string {
-  return extra ? `${base}\n\n${extra}` : base;
+function withExtra(base: string, extra: string | readonly string[] | undefined): string {
+  const parts = Array.isArray(extra) ? extra.filter(Boolean) : extra ? [extra] : [];
+  return parts.length ? [base, ...parts].join("\n\n") : base;
 }
 
 function isTerminal(state: GoalState): boolean {

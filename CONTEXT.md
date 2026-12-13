@@ -44,6 +44,10 @@ _Avoid_: Deploying (publishing is a separate, asked-about step)
 A persistent rule about how Preston works, in the user's words, that applies wherever its scope matches. It governs behaviour and never starts work by itself.
 _Avoid_: Policy, rule, preference
 
+**Playbook**:
+A versioned Markdown procedure or checklist the user taught Preston for repeatable work, kept on disk with rollback history and added to a Worker's guidance when its scope and keywords match.
+_Avoid_: Workflow, runbook, prompt template
+
 **Schedule**:
 A durable instruction to start a Goal, or run a plain check, at a time or on a repeat. Each run that starts a Goal creates a new Goal; the Schedule itself never finishes like a Goal does.
 _Avoid_: Cron job, recurring goal, reminder
