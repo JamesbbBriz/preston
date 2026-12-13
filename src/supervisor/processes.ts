@@ -87,12 +87,19 @@ export const systemProcesses: ProcessProbe = {
         return fields[19] ? `linux:${fields[19]}` : undefined;
       }
       if (process.platform === "win32") {
-        const out = await exec("powershell.exe", [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`,
-        ]);
+        // Direct .NET call avoids autoloading Microsoft.PowerShell.Management on a cold runner,
+        // and the longer timeout keeps slow Windows PowerShell startup from dropping the PID.
+        const out = await exec(
+          "powershell.exe",
+          [
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToFileTimeUtc()`,
+          ],
+          25_000,
+        );
         return out ? `win:${out}` : undefined;
       }
       const out = await exec("ps", ["-o", "lstart=", "-p", String(pid)]);
@@ -129,9 +136,9 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-function exec(command: string, args: string[]): Promise<string> {
+function exec(command: string, args: string[], timeout = 10_000): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout: 10_000, windowsHide: true }, (err, stdout) => {
+    execFile(command, args, { timeout, windowsHide: true }, (err, stdout) => {
       if (err) reject(err);
       else resolve(stdout.trim());
     });
